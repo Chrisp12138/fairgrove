@@ -18,7 +18,8 @@ import java.util.Random;
  * 数学上等价于“按权重为区间长度、抽中即移除”的轮盘赌不放回抽样,
  * 但只需一次遍历,期望复杂度 O(n),远优于逐次重算区间的 O(n·k)。
  *
- * <p>本类无状态、线程安全(内部使用 {@link Random} 的本地实例)。
+ * <p>本类无状态、线程安全:单参重载使用 {@link java.util.concurrent.ThreadLocalRandom},
+ * 传入自定义 {@link Random} 的重载线程安全性由调用方保证。
  *
  * <p>用法示例:
  * <pre>{@code
@@ -41,7 +42,7 @@ public final class WeightedSampler {
      * @return 抽中的元素列表,大小不超过可参与抽样的元素数,也受 k 限制
      */
     public static <T> List<T> sampleWithoutReplacement(List<T> items, WeightFn<T> weightFn, int k) {
-        return sampleWithoutReplacement(items, weightFn, k, new Random());
+        return sampleWithoutReplacement(items, weightFn, k, java.util.concurrent.ThreadLocalRandom.current());
     }
 
     /**
@@ -69,20 +70,32 @@ public final class WeightedSampler {
             return Collections.emptyList();
         }
         int n = pool.size();
-        // A-Res:每个元素保留 key = random()^(1/w) 最大的 k 个。
-        // 用大顶堆维护当前最小的 k 个键,遍历一遍即可。
+        if (k >= n) {
+            List<T> result = new ArrayList<>(n);
+            for (Scored<T> scored : pool) {
+                result.add(scored.item);
+            }
+            return result;
+        }
+        // A-Res 变体:为每个元素生成指数键 key = -ln(U) / weight,取键最小的 k 个。
+        // 与论文的 key = U^(1/weight) 取最大在数学上等价(单调变换),且避免 Math.pow。
+        // 用小顶堆维护当前最大的 k 个键,遍历一遍即可。
         java.util.PriorityQueue<Scored<T>> heap = new java.util.PriorityQueue<>(n,
                 (a, b) -> Double.compare(a.score, b.score));
-        double threshold = Double.NEGATIVE_INFINITY;
+        double threshold = Double.POSITIVE_INFINITY;
         for (int i = 0; i < n; i++) {
             Scored<T> candidate = pool.get(i);
-            double key = Math.pow(random.nextDouble(), 1.0 / candidate.score);
+            double uniform = random.nextDouble();
+            if (uniform == 0.0) {
+                uniform = Double.MIN_VALUE;
+            }
+            double key = -Math.log(uniform) / candidate.score;
             if (heap.size() < k) {
                 heap.add(new Scored<>(candidate.item, key));
                 if (heap.size() == k) {
                     threshold = heap.peek().score;
                 }
-            } else if (key > threshold) {
+            } else if (key < threshold) {
                 heap.poll();
                 heap.add(new Scored<>(candidate.item, key));
                 threshold = heap.peek().score;

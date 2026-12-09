@@ -11,6 +11,9 @@ package io.github.fairgrove;
  * <p>“森林”把每个条目的权重状态视为一棵树:被抽中则“砍伐”(权重削减),
  * 未被抽中则“长高”(权重增长)。权重小于等于 0 表示进入冷却期,不再参与抽样。
  *
+ * <p>默认规则:未抽中 +1,抽中保持原权重(即无变化)。业务方通过覆写
+ * {@link #grow} 和 {@link #fell} 自定义更新策略。
+ *
  * @param <K> 条目键类型
  */
 public interface ForestRules<K> {
@@ -20,11 +23,11 @@ public interface ForestRules<K> {
      *
      * @param key         条目键
      * @param oldWeight   原权重
-     * @param newWeight   期望更新后的权重,返回该值或 {@link #resolve} 的结果
+     * @param suggestedWeight 建议权重,通常为 {@code oldWeight},可忽略
      * @return 最终权重
      */
-    default double grow(K key, double oldWeight, double newWeight) {
-        return newWeight;
+    default double grow(K key, double oldWeight, double suggestedWeight) {
+        return oldWeight + 1;
     }
 
     /**
@@ -32,11 +35,11 @@ public interface ForestRules<K> {
      *
      * @param key         条目键
      * @param oldWeight   原权重
-     * @param newWeight   期望更新后的权重,返回该值或 {@link #resolve} 的结果
+     * @param suggestedWeight 建议权重,通常为 {@code oldWeight},可忽略
      * @return 最终权重
      */
-    default double fell(K key, double oldWeight, double newWeight) {
-        return newWeight;
+    default double fell(K key, double oldWeight, double suggestedWeight) {
+        return oldWeight;
     }
 
     /**

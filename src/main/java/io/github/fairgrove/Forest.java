@@ -27,6 +27,8 @@ import java.util.Set;
  *
  * <p>状态通过 {@link ForestStore} 持久化,可替换为内存、JDBC、Redis 等实现。
  *
+ * <p>线程安全:本类非线程安全,外部调用需自行同步(如仅在单线程或加锁环境下使用)。
+ *
  * @param <K> 条目键类型
  */
 public class Forest<K> {
@@ -69,6 +71,16 @@ public class Forest<K> {
     }
 
     /**
+     * 移除条目及其权重状态。
+     *
+     * @param key 条目键
+     * @return 移除前是否存在该条目
+     */
+    public boolean remove(K key) {
+        return weights.remove(key) != null;
+    }
+
+    /**
      * 执行一次抽样并更新权重状态。
      *
      * @param k 需要抽取的数量
@@ -77,16 +89,50 @@ public class Forest<K> {
     public Set<K> draw(int k) {
         List<K> pool = new ArrayList<>(weights.keySet());
         Set<K> forced = new LinkedHashSet<>();
+        List<K> deadForced = new ArrayList<>();
         for (K key : appoint) {
-            if (weights.containsKey(key) && !exclude.contains(key)) {
+            if (!weights.containsKey(key) || exclude.contains(key)) {
+                continue;
+            }
+            // 冷却中的必中条目先恢复到最大权重,再参与砍伐,避免死亡螺旋
+            if (weights.get(key) <= 0) {
+                deadForced.add(key);
+            } else {
                 forced.add(key);
             }
         }
-        List<K> candidates = new ArrayList<>(pool);
-        candidates.removeAll(forced);
-        candidates.removeAll(exclude);
+        List<K> candidates = pool;
+        if (!forced.isEmpty() || !deadForced.isEmpty() || !exclude.isEmpty()) {
+            candidates = new ArrayList<>(pool);
+            for (K key : forced) {
+                candidates.remove(key);
+            }
+            for (K key : deadForced) {
+                candidates.remove(key);
+            }
+            if (!exclude.isEmpty()) {
+                candidates.removeAll(exclude);
+            }
+        }
+        // 恢复冷却中的必中条目权重
+        for (K key : deadForced) {
+            double maxWeight = Double.NEGATIVE_INFINITY;
+            for (double weight : weights.values()) {
+                if (weight > maxWeight) {
+                    maxWeight = weight;
+                }
+            }
+            weights.put(key, maxWeight);
+        }
         int remaining = k - forced.size();
+        if (remaining < 0) {
+            // 必中数量超过 k 时截断
+            List<K> truncated = new ArrayList<>(forced).subList(0, k);
+            applyUpdates(truncated);
+            return new LinkedHashSet<>(truncated);
+        }
         List<K> drawn = new ArrayList<>(forced);
+        drawn.addAll(deadForced);
         if (remaining > 0) {
             drawn.addAll(WeightedSampler.sampleWithoutReplacement(candidates, weights::get, remaining, random));
         }
@@ -102,10 +148,18 @@ public class Forest<K> {
     private void applyUpdates(List<K> drawn) {
         Set<K> drawnSet = new LinkedHashSet<>(drawn);
         List<ForestStore.ForestEntry<K>> entries = new ArrayList<>(weights.size());
+        // 只对参与本轮流转的条目(已登记且未被 exclude,无论是否被抽中)应用 grow/fell;
+        // 冷却中(权重<=0)的条目状态冻结,等待必中恢复或其他规则显式唤醒
         for (Map.Entry<K, Double> entry : weights.entrySet()) {
             K key = entry.getKey();
             double oldWeight = entry.getValue();
-            double newWeight = rules.resolve(key, oldWeight, drawnSet.contains(key));
+            boolean isDrawn = drawnSet.contains(key);
+            double newWeight;
+            if (!isDrawn && oldWeight <= 0) {
+                newWeight = oldWeight;
+            } else {
+                newWeight = rules.resolve(key, oldWeight, isDrawn);
+            }
             entry.setValue(newWeight);
             entries.add(new ForestStore.ForestEntry<>(key, newWeight));
         }

@@ -29,7 +29,7 @@ public interface WeightFn<T> {
      * 基于对象方法构造权重提取函数。
      *
      * @param <T> 元素类型
-     * @return 恒为正 1 的权重函数(即等概率抽样)
+     * @return 恒为正 1 的权重提取函数(即等概率抽样)
      */
     static <T> WeightFn<T> uniform() {
         return element -> 1.0;

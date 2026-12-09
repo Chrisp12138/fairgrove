@@ -1,0 +1,180 @@
+package io.github.fairgrove;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ForestTest {
+
+    @Test
+    void drawnItemsAreFelledAndOthersGrow() {
+        Forest<String> forest = Forest.<String>builder()
+                .rules(new ForestRules<String>() {
+                    @Override
+                    public double grow(String key, double oldWeight, double newWeight) {
+                        return oldWeight + 1;
+                    }
+
+                    @Override
+                    public double fell(String key, double oldWeight, double newWeight) {
+                        return oldWeight - 3;
+                    }
+                })
+                .build();
+        forest.register("a");
+        forest.register("b");
+        Set<String> drawn = forest.draw(1);
+        assertEquals(1, drawn.size());
+        String hit = drawn.iterator().next();
+        String miss = hit.equals("a") ? "b" : "a";
+        assertEquals(-2.0, forest.weights().get(hit), 1e-9);
+        assertEquals(2.0, forest.weights().get(miss), 1e-9);
+    }
+
+    @Test
+    void cooledDownItemsAreNotDrawn() {
+        Forest<String> forest = Forest.<String>builder()
+                .rules(new ForestRules<String>() {
+                    @Override
+                    public double fell(String key, double oldWeight, double newWeight) {
+                        return oldWeight - 5;
+                    }
+                })
+                .build();
+        forest.register("a");
+        forest.register("b");
+        // 反复抽取直到 a 被抽中(权重 1,被砍 5 后为 -4,进入冷却)
+        boolean hitA = false;
+        for (int i = 0; i < 100 && !hitA; i++) {
+            hitA = forest.draw(1).contains("a");
+        }
+        assertTrue(hitA, "a should eventually be drawn while weight is positive");
+        assertTrue(forest.weights().get("a") <= 0, "a should be cooled down after being felled");
+        for (int i = 0; i < 50; i++) {
+            assertFalse(forest.draw(1).contains("a"), "cooled item should not be drawn");
+        }
+    }
+
+    @Test
+    void fairnessOverRounds() {
+        // 6 个条目,每轮抽 2 个,砍 2 长 1:被抽次数应趋于均匀
+        Forest<String> forest = Forest.<String>builder()
+                .rules(new ForestRules<String>() {
+                    @Override
+                    public double grow(String key, double oldWeight, double newWeight) {
+                        return oldWeight + 1;
+                    }
+
+                    @Override
+                    public double fell(String key, double oldWeight, double newWeight) {
+                        return oldWeight - 2;
+                    }
+                })
+                .random(new Random(123))
+                .build();
+        List<String> items = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            String key = "item" + i;
+            items.add(key);
+            forest.register(key);
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (String key : items) {
+            counts.put(key, 0);
+        }
+        for (int round = 0; round < 600; round++) {
+            for (String key : forest.draw(2)) {
+                counts.merge(key, 1, Integer::sum);
+            }
+        }
+        int max = 0;
+        int min = Integer.MAX_VALUE;
+        for (int count : counts.values()) {
+            max = Math.max(max, count);
+            min = Math.min(min, count);
+        }
+        // 期望每个条目约 200 次,最大最小差不应超过均值的 40%
+        assertTrue(max - min < 0.4 * (2.0 * 600 / 6),
+                "fairness broken: counts=" + counts);
+    }
+
+    @Test
+    void appointAndExcludeAreRespected() {
+        Set<String> appoint = new HashSet<>();
+        appoint.add("must");
+        Set<String> exclude = new HashSet<>();
+        exclude.add("never");
+        Forest<String> forest = Forest.<String>builder()
+                .appoint(appoint)
+                .exclude(exclude)
+                .build();
+        forest.register("must");
+        forest.register("never");
+        forest.register("other");
+        Set<String> drawn = forest.draw(2);
+        assertTrue(drawn.contains("must"));
+        assertFalse(drawn.contains("never"));
+        assertEquals(2, drawn.size());
+    }
+
+    @Test
+    void statePersistsThroughStore() {
+        InMemoryForestStore<String> store = new InMemoryForestStore<>();
+        Forest<String> forest = Forest.<String>builder().store(store).build();
+        forest.register("a");
+        forest.register("b");
+        forest.draw(1);
+        // 重新构建应从 store 恢复状态
+        Forest<String> rebuilt = Forest.<String>builder().store(store).build();
+        assertEquals(forest.weights(), rebuilt.weights());
+    }
+
+    @Test
+    void appointLargerThanKIsTruncated() {
+        Set<String> appoint = new HashSet<>();
+        appoint.add("a");
+        appoint.add("b");
+        appoint.add("c");
+        Forest<String> forest = Forest.<String>builder().appoint(appoint).build();
+        forest.register("a");
+        forest.register("b");
+        forest.register("c");
+        Set<String> drawn = forest.draw(2);
+        assertEquals(2, drawn.size());
+    }
+
+    @Test
+    void deadAppointItemIsRevivedAtMaxWeight() {
+        Set<String> appoint = new HashSet<>();
+        appoint.add("must");
+        Forest<String> forest = Forest.<String>builder()
+                .appoint(appoint)
+                .rules(new ForestRules<String>() {
+                    @Override
+                    public double fell(String key, double oldWeight, double suggestedWeight) {
+                        return oldWeight - 10;
+                    }
+                })
+                .build();
+        forest.register("must");
+        forest.register("other");
+        // 第一次抽中 must(唯一正权重,必中),权重 1 - 10 = -9,进入冷却
+        assertTrue(forest.draw(1).contains("must"));
+        assertEquals(-9.0, forest.weights().get("must"), 1e-9);
+        // 冷却中不被抽样,但必中名单会唤醒它:恢复到最大权重(other 的当前值)再砍
+        Set<String> drawn = forest.draw(1);
+        assertTrue(drawn.contains("must"), "dead appoint item should be revived and drawn");
+        // 被抽中后再次进入冷却(恢复了 max 权重又被砍 10)
+        assertTrue(forest.weights().get("must") <= 0, "revived item should be felled again after being drawn");
+    }
+}

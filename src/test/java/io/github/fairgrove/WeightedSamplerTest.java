@@ -1,0 +1,79 @@
+package io.github.fairgrove;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class WeightedSamplerTest {
+
+    @Test
+    void emptyInputReturnsEmpty() {
+        assertTrue(WeightedSampler.sampleWithoutReplacement(new ArrayList<String>(), WeightFn.uniform(), 5).isEmpty());
+    }
+
+    @Test
+    void kLargerThanPoolReturnsAllEligible() {
+        List<String> items = new ArrayList<>();
+        items.add("a");
+        items.add("b");
+        items.add("c");
+        List<String> picked = WeightedSampler.sampleWithoutReplacement(items, WeightFn.uniform(), 10);
+        assertEquals(3, picked.size());
+        assertTrue(picked.containsAll(items));
+    }
+
+    @Test
+    void nonPositiveWeightIsExcluded() {
+        List<String> items = new ArrayList<>();
+        items.add("hot");
+        items.add("cold");
+        List<String> picked = WeightedSampler.sampleWithoutReplacement(
+                items, item -> "hot".equals(item) ? 5.0 : -1.0, 1);
+        assertEquals(1, picked.size());
+        assertEquals("hot", picked.get(0));
+    }
+
+    @Test
+    void samplingFrequencyFollowsWeights() {
+        // 权重 1:3 与 3:1 的两个元素,抽 1 个,长期频率应约等于 1:3
+        List<String> items = new ArrayList<>();
+        items.add("low");
+        items.add("high");
+        WeightFn<String> weightFn = item -> "low".equals(item) ? 1.0 : 3.0;
+        int trials = 20000;
+        int highCount = 0;
+        Random random = new Random(42);
+        for (int i = 0; i < trials; i++) {
+            List<String> picked = WeightedSampler.sampleWithoutReplacement(items, weightFn, 1, random);
+            if (picked.contains("high")) {
+                highCount++;
+            }
+        }
+        double observed = highCount / (double) trials;
+        double expected = 0.75;
+        // 允许 2% 绝对偏差,20000 次抽样下标准差约 0.3%
+        assertTrue(Math.abs(observed - expected) < 0.02,
+                "observed high frequency " + observed + " deviates from " + expected);
+    }
+
+    @Test
+    void withoutReplacementNeverDuplicates() {
+        List<Integer> items = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            items.add(i);
+        }
+        Random random = new Random(7);
+        for (int t = 0; t < 500; t++) {
+            List<Integer> picked = WeightedSampler.sampleWithoutReplacement(items, WeightFn.uniform(), 10, random);
+            assertEquals(10, picked.size());
+            assertEquals(10, new java.util.HashSet<>(picked).size(), "duplicate drawn");
+        }
+    }
+}
