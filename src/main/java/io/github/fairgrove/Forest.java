@@ -62,12 +62,37 @@ public class Forest<K> implements ForestApi<K> {
     }
 
     /**
+     * 最简构造:等概率轮转森林,未抽中 +1、抽中砍 {@code poolSize}。
+     *
+     * <p>等价于 {@code Forest.builder().rules(ForestRules.rotate(poolSize)).build()},
+     * 适合不想显式配置规则、只用默认轮转语义的场景。
+     *
+     * @param poolSize 池子大小(单轮最大抽取数)
+     * @param <K>      条目键类型
+     * @return 轮转森林实例
+     */
+    public static <K> Forest<K> rotating(int poolSize) {
+        return Forest.<K>builder().rules(ForestRules.rotate(poolSize)).build();
+    }
+
+    /**
      * 登记条目。若条目已存在则忽略,不存在则以初始权重登记。
      *
      * @param key 条目键
      */
     public void register(K key) {
         weights.putIfAbsent(key, 1.0);
+    }
+
+    /**
+     * 批量登记条目。
+     *
+     * @param keys 条目键集合
+     */
+    public void registerAll(Iterable<K> keys) {
+        for (K key : keys) {
+            weights.putIfAbsent(key, 1.0);
+        }
     }
 
     /**

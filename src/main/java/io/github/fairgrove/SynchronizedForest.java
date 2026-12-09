@@ -57,6 +57,18 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
         return new SynchronizedForest<>(plain);
     }
 
+    /**
+     * 最简构造线程安全轮转森林:等价于
+     * {@code SynchronizedForest.of(Forest.rotating(poolSize))}。
+     *
+     * @param poolSize 池子大小(单轮最大抽取数)
+     * @param <K>      条目键类型
+     * @return 线程安全的轮转森林
+     */
+    public static <K> SynchronizedForest<K> rotating(int poolSize) {
+        return SynchronizedForest.of(Forest.rotating(poolSize));
+    }
+
     @Override
     public void register(K key) {
         synchronized (lock) {
@@ -82,6 +94,17 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
     public Map<K, Double> weights() {
         synchronized (lock) {
             return delegate.weights();
+        }
+    }
+
+    /**
+     * 批量登记条目并保持线程安全。
+     *
+     * @param keys 条目键集合
+     */
+    public void registerAll(Iterable<K> keys) {
+        synchronized (lock) {
+            delegate.registerAll(keys);
         }
     }
 }

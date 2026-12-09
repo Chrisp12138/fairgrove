@@ -21,6 +21,22 @@ fairgrove 是一个零第三方依赖的 Java 抽样库,核心解决两类问题
 
 ## 快速上手
 
+### 0. 三行上手(推荐)
+
+最常见的"公平轮转"场景,现在只需要三行:
+
+```java
+Forest<String> forest = Forest.rotating(2);       // 池子 2 个:抽中冷却约 2 轮
+forest.registerAll(List.of("a", "b", "c", "d")); // 批量登记
+Set<String> drawn = forest.draw(2);              // 抽 2 个
+```
+
+并发场景换一行构造:
+
+```java
+ForestApi<String> forest = SynchronizedForest.rotating(2);
+```
+
 ### 1. 纯加权抽样(无状态)
 
 ```java
@@ -164,6 +180,24 @@ forest.weights();
 并发测试已验证:8 线程 × 200 次 `draw(2)` 共 3200 次抽取,总抽取数守恒、条目数守恒、单次抽取不超过 k。
 
 ### 5. 自定义规则
+
+**预设规则**:内置四组常用模板,直接用,不用写匿名类:
+
+```java
+// 1) 轮转:未中 +1,抽中砍 poolSize(最常用,等价于 Forest.rotating(n))
+ForestRules<String> r1 = ForestRules.rotate(poolSize);
+
+// 2) 加减:未中 +growth,抽中 +penalty(如 -2)
+ForestRules<String> r2 = ForestRules.growFell(1.0, -2.0);
+
+// 3) 比例衰减:未中 +1,抽中保留 30%(权重保持正,不冷却)
+ForestRules<String> r3 = ForestRules.proportional(1.0, 0.3);
+
+// 4) Lambda:两个函数搞定自定义规则
+ForestRules<String> r4 = ForestRules.of(
+        (key, weight) -> weight + 1,
+        (key, weight) -> weight - 3);
+```
 
 `ForestRules` 的钩子决定权重如何随时间演变:
 

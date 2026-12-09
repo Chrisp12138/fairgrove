@@ -224,4 +224,31 @@ class ForestTest {
         Map<String, Double> weights = forest.weights();
         assertEquals(poolSize, weights.size(), "no entries should be lost under concurrency");
     }
+
+    @Test
+    void rotatingShortcutWorks() {
+        Forest<String> forest = Forest.rotating(2);
+        forest.registerAll(List.of("a", "b", "c", "d"));
+        Set<String> first = forest.draw(2);
+        assertEquals(2, first.size());
+        for (String hit : first) {
+            assertEquals(-1.0, forest.weights().get(hit), 1e-9,
+                    "drawn item should be cooled (1 - poolSize)");
+        }
+    }
+
+    @Test
+    void lambdaRulesWork() {
+        Forest<String> forest = Forest.<String>builder()
+                .rules(ForestRules.of(
+                        (key, weight) -> weight + 1,
+                        (key, weight) -> weight - 3))
+                .build();
+        forest.register("a");
+        forest.register("b");
+        Set<String> drawn = forest.draw(1);
+        assertEquals(1, drawn.size());
+        String hit = drawn.iterator().next();
+        assertEquals(-2.0, forest.weights().get(hit), 1e-9);
+    }
 }
