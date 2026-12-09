@@ -31,6 +31,13 @@ List<Item> picked = WeightedSampler.sampleWithoutReplacement(
 
 权重小于等于 0 的元素自动跳过。
 
+**可复现抽样**:传入固定种子的 `Random` 可保证相同输入产生相同结果(适合测试):
+
+```java
+List<Item> picked = WeightedSampler.sampleWithoutReplacement(
+        items, Item::getWeight, 5, new Random(42));
+```
+
 ### 2. 公平轮转森林(有状态)
 
 ```java
@@ -53,6 +60,23 @@ forest.register("project-b");
 Set<String> drawn = forest.draw(1);   // 抽 1 个并自动更新状态
 ```
 
+`draw` 返回抽中的条目键,同时内部自动完成两件事:
+
+- 被抽中的条目走 `fell`(砍伐),其余条目走 `grow`(长高);
+- 砍伐后权重 ≤ 0 的条目进入冷却期,不再参与后续抽样。
+
+查询当前所有条目权重:
+
+```java
+Map<String, Double> weights = forest.weights();   // 只读视图
+```
+
+删除条目(业务下线/不再考核):
+
+```java
+forest.remove("project-c");
+```
+
 ### 3. 必中 / 必不中
 
 ```java
@@ -61,6 +85,12 @@ Forest<String> forest = Forest.<String>builder()
         .exclude(Set.of("skip-this"))
         .build();
 ```
+
+两个约束的行为:
+
+- **必中**(`appoint`):每次 `draw` 都会被抽中;若必中条目已在冷却期(权重 ≤ 0),会被自动恢复到当前森林的最大权重后参与抽中,避免"冷却越砍越负"的死循环。
+- **必不中**(`exclude`):永远不参与抽样;若必中与必不中同时包含同一条目,以必不中为准。
+- **数量冲突**:必中条目数超过 `draw(k)` 的 `k` 时,按必中名单顺序截断到 `k` 个。
 
 ### 4. 自定义存储
 
@@ -73,6 +103,81 @@ Forest.<String>builder()
 ```
 
 默认提供 `InMemoryForestStore`。
+
+`ForestStore<K>` 只有两个方法:
+
+```java
+public interface ForestStore<K> {
+    List<ForestEntry<K>> loadAll();                 // 构建时加载全部状态
+    void saveAll(List<ForestEntry<K>> entries);     // 每次 draw 后全量保存
+}
+```
+
+示例:基于数据库表 `fairgrove_state(key, weight)` 的 JDBC 存储:
+
+```java
+public class JdbcForestStore implements ForestStore<String> {
+    private final DataSource dataSource;
+
+    public JdbcForestStore(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    @Override
+    public List<ForestEntry<String>> loadAll() {
+        // SELECT key, weight FROM fairgrove_state
+        ...
+    }
+
+    @Override
+    public void saveAll(List<ForestEntry<String>> entries) {
+        // INSERT ... ON DUPLICATE KEY UPDATE weight = VALUES(weight)
+        ...
+    }
+}
+```
+
+> 注意:`Forest` 本身非线程安全,并发场景请在业务层加锁,或保证单线程调用 `draw`。
+
+### 5. 自定义规则
+
+`ForestRules` 的钩子决定权重如何随时间演变:
+
+| 钩子 | 触发时机 | 默认行为 |
+|---|---|---|
+| `grow(key, oldWeight, suggested)` | 条目未被抽中 | `oldWeight + 1` |
+| `fell(key, oldWeight, suggested)` | 条目被抽中 | `oldWeight`(不变) |
+| `resolve(key, oldWeight, drawn)` | 兜底入口,一般不用覆写 | 调 `fell` 或 `grow` |
+
+常用规则模板:
+
+```java
+// 等概率轮转:每个条目被抽一次后冷却 N 轮
+ForestRules<String> rotate = new ForestRules<String>() {
+    @Override
+    public double grow(String key, double oldWeight, double suggested) {
+        return oldWeight + 1;
+    }
+    @Override
+    public double fell(String key, double oldWeight, double suggested) {
+        return oldWeight - poolSize;   // 砍到负值,冷却约 poolSize 轮
+    }
+};
+
+// 比例衰减:被抽中的条目按比例砍,权重越大罚越重,但保持正权重(不冷却)
+ForestRules<String> proportional = new ForestRules<String>() {
+    @Override
+    public double grow(String key, double oldWeight, double suggested) {
+        return oldWeight + 1;
+    }
+    @Override
+    public double fell(String key, double oldWeight, double suggested) {
+        return oldWeight * 0.3;
+    }
+};
+```
+
+> 冷却语义:权重 ≤ 0 即冷却,冷却期间不参与抽样、权重不再变化,直到必中名单唤醒或业务侧显式调整。
 
 ## 算法说明
 
