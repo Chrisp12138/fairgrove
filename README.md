@@ -13,7 +13,7 @@ fairgrove 是一个零第三方依赖的 Java 抽样库,核心解决两类问题
 <dependency>
     <groupId>io.github.chrisp12138</groupId>
     <artifactId>fairgrove</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
 </dependency>
 ```
 
