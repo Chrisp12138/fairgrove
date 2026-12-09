@@ -127,6 +127,35 @@ public class Forest<K> implements ForestApi<K> {
      * @return 抽中的条目键集合
      */
     public Set<K> draw(int k, Set<K> appointIds, Set<K> excludeIds) {
+        return drawCore(k, appointIds, excludeIds, null);
+    }
+
+    /**
+     * 从指定候选子集中抽样,子集外条目本轮状态冻结(不参与抽样也不成长)。
+     *
+     * <p>适用于"只在某个标签/分组内抽取"的场景:候选外的条目保持原权重,
+     * 候选内的条目正常参与抽样并按规则更新。子集外的必中条目本轮被忽略,
+     * 构建时的全局必中/必不中名单仍生效(与候选集求交集)。
+     *
+     * @param k            需要抽取的数量
+     * @param candidateIds 候选条目键集合(本轮抽样的范围),null 等价于全池
+     * @param excludeIds   在候选内额外必不中的条目键,可为 null
+     * @return 抽中的条目键集合
+     */
+    public Set<K> drawFrom(int k, Set<K> candidateIds, Set<K> excludeIds) {
+        return drawCore(k, appoint, excludeIds, candidateIds);
+    }
+
+    /**
+     * 抽样核心:支持按轮次约束与候选范围限定。
+     *
+     * @param k              需要抽取的数量
+     * @param appointIds     本次必中的条目键(null 用全局名单)
+     * @param excludeIds     本次必不中的条目键(null 用全局名单)
+     * @param candidateScope 候选范围限定(null 表示全池)
+     * @return 抽中的条目键集合
+     */
+    private Set<K> drawCore(int k, Set<K> appointIds, Set<K> excludeIds, Set<K> candidateScope) {
         this.plannedDrawCount = k;
         Set<K> effectiveAppoint = new LinkedHashSet<>(appoint);
         if (appointIds != null) {
@@ -136,7 +165,14 @@ public class Forest<K> implements ForestApi<K> {
         if (excludeIds != null) {
             effectiveExclude.addAll(excludeIds);
         }
-        List<K> pool = new ArrayList<>(weights.keySet());
+        List<K> pool;
+        if (candidateScope == null) {
+            pool = new ArrayList<>(weights.keySet());
+        } else {
+            pool = new ArrayList<>(candidateScope);
+            pool.removeIf(key -> !weights.containsKey(key));
+        }
+        Set<K> activeScope = candidateScope == null ? null : new LinkedHashSet<>(pool);
         Set<K> forced = new LinkedHashSet<>();
         List<K> deadForced = new ArrayList<>();
         for (K key : effectiveAppoint) {
@@ -151,7 +187,7 @@ public class Forest<K> implements ForestApi<K> {
             }
         }
         List<K> candidates = pool;
-        if (!forced.isEmpty() || !deadForced.isEmpty() || !exclude.isEmpty()) {
+        if (!forced.isEmpty() || !deadForced.isEmpty() || !effectiveExclude.isEmpty()) {
             candidates = new ArrayList<>(pool);
             for (K key : forced) {
                 candidates.remove(key);
@@ -177,7 +213,7 @@ public class Forest<K> implements ForestApi<K> {
         if (remaining < 0) {
             // 必中数量超过 k 时截断
             List<K> truncated = new ArrayList<>(forced).subList(0, k);
-            applyUpdates(truncated);
+            applyUpdates(truncated, activeScope);
             return new LinkedHashSet<>(truncated);
         }
         List<K> drawn = new ArrayList<>(forced);
@@ -185,16 +221,28 @@ public class Forest<K> implements ForestApi<K> {
         if (remaining > 0) {
             drawn.addAll(WeightedSampler.sampleWithoutReplacement(candidates, weights::get, remaining, random));
         }
-        applyUpdates(drawn);
+        applyUpdates(drawn, activeScope);
         return new LinkedHashSet<>(drawn);
+    }
+
+    /**
+     * 执行一次抽样并更新权重状态,只指定必不中名单。
+     *
+     * @param k          需要抽取的数量
+     * @param excludeIds 本次必不中的条目键,可为 null
+     * @return 抽中的条目键集合
+     */
+    public Set<K> drawExcluding(int k, Set<K> excludeIds) {
+        return draw(k, null, excludeIds);
     }
 
     /**
      * 应用权重更新:抽中砍伐,未中长高。
      *
-     * @param drawn 抽中的条目键
+     * @param drawn       抽中的条目键
+     * @param activeScope 本轮参与成长的范围,null 表示全池
      */
-    private void applyUpdates(List<K> drawn) {
+    private void applyUpdates(List<K> drawn, Set<K> activeScope) {
         Set<K> drawnSet = new LinkedHashSet<>(drawn);
         List<ForestStore.ForestEntry<K>> entries = new ArrayList<>(weights.size());
         ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(plannedDrawCount, maxActiveWeight(), weights.size());
@@ -204,7 +252,7 @@ public class Forest<K> implements ForestApi<K> {
             double oldWeight = entry.getValue();
             boolean isDrawn = drawnSet.contains(key);
             double newWeight;
-            if (!isDrawn && oldWeight <= 0) {
+            if (!isDrawn && (oldWeight <= 0 || (activeScope != null && !activeScope.contains(key)))) {
                 newWeight = oldWeight;
             } else if (rules instanceof ForestRules.ContextAware) {
                 @SuppressWarnings("unchecked")

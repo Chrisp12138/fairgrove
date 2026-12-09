@@ -288,4 +288,34 @@ class ForestTest {
         String hit1 = drawn1.iterator().next();
         assertTrue(forest.weights().get(hit1) <= 0, "single draw should fell hard enough to cool down");
     }
+
+    @Test
+    void drawExcludingOnlySkipsExcluded() {
+        Forest<String> forest = Forest.rotating(3);
+        forest.registerAll(List.of("a", "b", "c"));
+        Set<String> drawn = forest.drawExcluding(2, Set.of("c"));
+        assertEquals(2, drawn.size());
+        assertFalse(drawn.contains("c"));
+    }
+
+    @Test
+    void drawFromLimitsScopeAndFreezesOutside() {
+        Forest<String> forest = Forest.rotating(2);
+        forest.registerAll(List.of("in1", "in2", "out"));
+        // 只在 {in1, in2} 内抽 2 个,out 本轮冻结
+        Set<String> drawn = forest.drawFrom(2, Set.of("in1", "in2"), null);
+        assertEquals(2, drawn.size());
+        assertTrue(drawn.contains("in1"));
+        assertTrue(drawn.contains("in2"));
+        assertEquals(1.0, forest.weights().get("out"), 1e-9, "outside entry should stay frozen");
+    }
+
+    @Test
+    void drawFromRespectsExcludeInsideScope() {
+        Forest<String> forest = Forest.rotating(2);
+        forest.registerAll(List.of("a", "b", "c"));
+        Set<String> drawn = forest.drawFrom(1, Set.of("a", "b", "c"), Set.of("a", "b"));
+        assertTrue(drawn.contains("c"));
+        assertEquals(1, drawn.size());
+    }
 }

@@ -98,6 +98,20 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
     }
 
     @Override
+    public Set<K> drawExcluding(int k, Set<K> excludeIds) {
+        synchronized (lock) {
+            return delegate.drawExcluding(k, excludeIds);
+        }
+    }
+
+    @Override
+    public Set<K> drawFrom(int k, Set<K> candidates, Set<K> excludeIds) {
+        synchronized (lock) {
+            return delegate.drawFrom(k, candidates, excludeIds);
+        }
+    }
+
+    @Override
     public Map<K, Double> weights() {
         synchronized (lock) {
             return delegate.weights();

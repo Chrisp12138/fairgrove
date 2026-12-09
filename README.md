@@ -108,6 +108,23 @@ Forest<String> forest = Forest.<String>builder()
 - **必不中**(`exclude`):永远不参与抽样;若必中与必不中同时包含同一条目,以必不中为准。
 - **数量冲突**:必中条目数超过 `draw(k)` 的 `k` 时,按必中名单顺序截断到 `k` 个。
 
+### 按轮次排除 / 候选范围
+
+只需要本次临时排除时,不必修改森林的长期 `exclude` 名单:
+
+```java
+Set<String> drawn = forest.drawExcluding(2, Set.of("temporarily-skip"));
+```
+
+只在某个分组或标签内抽取时,使用候选范围:
+
+```java
+Set<String> candidates = Set.of("in-1", "in-2");
+Set<String> drawn = forest.drawFrom(2, candidates, Set.of("in-2"));
+```
+
+`drawFrom` 会把候选范围外的条目冻结:这一轮既不参与抽样,也不执行 `grow`;范围内的条目正常抽样并更新状态。
+
 ### 4. 自定义存储
 
 实现 `ForestStore<K>` 接口即可把状态持久化到数据库、Redis 等:
