@@ -1,0 +1,87 @@
+/**
+ * @Author: chenpan
+ * @Date: 2026/12/9 10:52
+ * @Description: 线程安全森林包装器
+ */
+package io.github.fairgrove;
+
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * {@link Forest} 的线程安全装饰器。
+ *
+ * <p>所有公开方法都在内部锁上同步,保证多线程并发调用 {@link #draw}、
+ * {@link #register}、{@link #remove} 时的状态一致性。适用于督查抽取等
+ * 多接口并发访问同一份考核对象池的场景。
+ *
+ * <p>用法:
+ *
+ * <pre>{@code
+ * Forest<String> plain = Forest.<String>builder()
+ *         .rules(...)
+ *         .build();
+ * Forest<String> forest = SynchronizedForest.of(plain);
+ * forest.draw(1);   // 并发安全
+ * }</pre>
+ *
+ * <p>注意:装饰器锁只保护委托调用本身;若多个 {@link Forest} 实例共享
+ * 同一个 {@link ForestStore},store 实现需自行保证并发安全。
+ *
+ * @param <K> 条目键类型
+ */
+public final class SynchronizedForest<K> implements ForestApi<K> {
+
+    private final Forest<K> delegate;
+    private final Object lock = new Object();
+
+    private SynchronizedForest(Forest<K> delegate) {
+        this.delegate = delegate;
+    }
+
+    /**
+     * 将已有森林包装为线程安全版本。重复包装返回原实例。
+     *
+     * @param forest 原森林,可为普通实现或已包装实例
+     * @param <K>    条目键类型
+     * @return 线程安全的森林实例
+     */
+    public static <K> SynchronizedForest<K> of(ForestApi<K> forest) {
+        if (forest instanceof SynchronizedForest) {
+            @SuppressWarnings("unchecked")
+            SynchronizedForest<K> synced = (SynchronizedForest<K>) forest;
+            return synced;
+        }
+        @SuppressWarnings("unchecked")
+        Forest<K> plain = (Forest<K>) forest;
+        return new SynchronizedForest<>(plain);
+    }
+
+    @Override
+    public void register(K key) {
+        synchronized (lock) {
+            delegate.register(key);
+        }
+    }
+
+    @Override
+    public boolean remove(K key) {
+        synchronized (lock) {
+            return delegate.remove(key);
+        }
+    }
+
+    @Override
+    public Set<K> draw(int k) {
+        synchronized (lock) {
+            return delegate.draw(k);
+        }
+    }
+
+    @Override
+    public Map<K, Double> weights() {
+        synchronized (lock) {
+            return delegate.weights();
+        }
+    }
+}

@@ -31,7 +31,7 @@ import java.util.Set;
  *
  * @param <K> 条目键类型
  */
-public class Forest<K> {
+public class Forest<K> implements ForestApi<K> {
 
     private final Map<K, Double> weights = new LinkedHashMap<>();
     private final ForestStore<K> store;

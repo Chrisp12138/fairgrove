@@ -139,6 +139,30 @@ public class JdbcForestStore implements ForestStore<String> {
 
 > 注意:`Forest` 本身非线程安全,并发场景请在业务层加锁,或保证单线程调用 `draw`。
 
+**并发场景:使用 `SynchronizedForest` 包装。**
+
+```java
+ForestApi<String> forest = SynchronizedForest.of(
+        Forest.<String>builder()
+                .rules(...)
+                .build());
+
+// 多线程并发调用安全
+forest.draw(1);
+forest.register("new-item");
+forest.remove("old-item");
+forest.weights();
+```
+
+`SynchronizedForest` 的实现方式:
+
+- **装饰器模式**:持有原 `Forest` 实例,所有公开方法在内部锁上同步,单次 `draw`(抽样 + 状态更新)是原子操作;
+- **重复包装幂等**:`of(of(forest))` 返回同一实例;
+- **锁范围**:`draw` 从随机抽样到写 store 全程持锁,同一时刻只有一个线程在推进状态;
+- **不覆盖的场景**:多个 `Forest`/`SynchronizedForest` 实例共享同一个 `ForestStore` 时,store 实现需自行保证并发安全(如数据库行锁、Redis 原子操作)。
+
+并发测试已验证:8 线程 × 200 次 `draw(2)` 共 3200 次抽取,总抽取数守恒、条目数守恒、单次抽取不超过 k。
+
 ### 5. 自定义规则
 
 `ForestRules` 的钩子决定权重如何随时间演变:

@@ -177,4 +177,51 @@ class ForestTest {
         // 被抽中后再次进入冷却(恢复了 max 权重又被砍 10)
         assertTrue(forest.weights().get("must") <= 0, "revived item should be felled again after being drawn");
     }
+
+    @Test
+    void concurrentDrawsStayConsistent() throws Exception {
+        ForestApi<String> forest = SynchronizedForest.of(Forest.<String>builder()
+                .rules(new ForestRules<String>() {
+                    @Override
+                    public double grow(String key, double oldWeight, double suggested) {
+                        return oldWeight + 1;
+                    }
+
+                    @Override
+                    public double fell(String key, double oldWeight, double suggested) {
+                        return oldWeight * 0.5;
+                    }
+                })
+                .build());
+        int poolSize = 8;
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < poolSize; i++) {
+            String key = "item" + i;
+            keys.add(key);
+            forest.register(key);
+        }
+        int threads = 8;
+        int drawsPerThread = 200;
+        java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.atomic.AtomicInteger totalDrawn = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            for (int t = 0; t < threads; t++) {
+                executor.submit(() -> {
+                    for (int i = 0; i < drawsPerThread; i++) {
+                        Set<String> drawn = forest.draw(2);
+                        assertTrue(drawn.size() <= 2, "draw should never exceed k");
+                        totalDrawn.addAndGet(drawn.size());
+                    }
+                });
+            }
+        } finally {
+            executor.shutdown();
+            assertTrue(executor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS),
+                    "executor should finish");
+        }
+        int expected = threads * drawsPerThread * 2;
+        assertEquals(expected, totalDrawn.get(), "total drawn count should be conserved under concurrency");
+        Map<String, Double> weights = forest.weights();
+        assertEquals(poolSize, weights.size(), "no entries should be lost under concurrency");
+    }
 }
