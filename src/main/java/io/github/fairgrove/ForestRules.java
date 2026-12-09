@@ -19,6 +19,16 @@ package io.github.fairgrove;
 public interface ForestRules<K> {
 
     /**
+     * 本轮抽取数量,由 {@code Forest.draw} 在应用规则前设置;
+     * 仅供需要"按本轮抽取数计算砍伐力度"的规则读取。
+     *
+     * @return 本轮抽取数量,未设置时为 -1
+     */
+    default int currentDrawCount() {
+        return -1;
+    }
+
+    /**
      * 条目未被抽中时的权重更新(长高)。
      *
      * @param key         条目键
@@ -52,6 +62,79 @@ public interface ForestRules<K> {
      */
     default double resolve(K key, double oldWeight, boolean drawn) {
         return drawn ? fell(key, oldWeight, oldWeight) : grow(key, oldWeight, oldWeight);
+    }
+
+    /**
+     * 轮次上下文:森林在每轮抽取后通过此对象向规则提供本轮信息。
+     *
+     * @param <K> 条目键类型
+     */
+    final class DrawContext<K> {
+        private final int drawCount;
+        private final double poolMaxWeight;
+        private final int poolSize;
+
+        DrawContext(int drawCount, double poolMaxWeight, int poolSize) {
+            this.drawCount = drawCount;
+            this.poolMaxWeight = poolMaxWeight;
+            this.poolSize = poolSize;
+        }
+
+        /**
+         * 本轮计划抽取数量。
+         *
+         * @return 抽取数量
+         */
+        public int getDrawCount() {
+            return drawCount;
+        }
+
+        /**
+         * 本轮开始时池内最大权重(不含已冷却条目)。
+         *
+         * @return 最大权重,池为空时为 0
+         */
+        public double getPoolMaxWeight() {
+            return poolMaxWeight;
+        }
+
+        /**
+         * 本轮可参与的池子大小(登记条目数,含被抽中与未抽中)。
+         *
+         * @return 池子大小
+         */
+        public int getPoolSize() {
+            return poolSize;
+        }
+    }
+
+    /**
+     * 轮次感知规则:可读取 {@link DrawContext}(本轮抽取数、池内最大权重)计算更新。
+     *
+     * <p>典型用途:砍伐值随本轮抽取数变化(如 {@code fellValue = ceil(poolSize / drawCount) - 1},
+     * 每轮抽得越多、单棵被砍越狠,保证整池在一个完整轮转周期内均匀走完)。
+     *
+     * @param <K> 条目键类型
+     */
+    interface ContextAware<K> extends ForestRules<K> {
+
+        /**
+         * 覆写此方法以读取轮次上下文。
+         *
+         * @param key       条目键
+         * @param oldWeight 原权重
+         * @param drawn     是否被抽中
+         * @param context   本轮上下文
+         * @return 最终权重
+         */
+        default double resolve(K key, double oldWeight, boolean drawn, DrawContext<K> context) {
+            return drawn ? fell(key, oldWeight, oldWeight) : grow(key, oldWeight, oldWeight);
+        }
+
+        @Override
+        default double resolve(K key, double oldWeight, boolean drawn) {
+            return resolve(key, oldWeight, drawn, new DrawContext<>(-1, 0, 0));
+        }
     }
 
     /**

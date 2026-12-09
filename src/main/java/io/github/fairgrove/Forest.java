@@ -39,6 +39,7 @@ public class Forest<K> implements ForestApi<K> {
     private final Random random;
     private final Set<K> appoint;
     private final Set<K> exclude;
+    private int plannedDrawCount = -1;
 
     private Forest(Builder<K> builder) {
         this.store = builder.store;
@@ -126,6 +127,7 @@ public class Forest<K> implements ForestApi<K> {
      * @return 抽中的条目键集合
      */
     public Set<K> draw(int k, Set<K> appointIds, Set<K> excludeIds) {
+        this.plannedDrawCount = k;
         Set<K> effectiveAppoint = new LinkedHashSet<>(appoint);
         if (appointIds != null) {
             effectiveAppoint.addAll(appointIds);
@@ -195,8 +197,8 @@ public class Forest<K> implements ForestApi<K> {
     private void applyUpdates(List<K> drawn) {
         Set<K> drawnSet = new LinkedHashSet<>(drawn);
         List<ForestStore.ForestEntry<K>> entries = new ArrayList<>(weights.size());
-        // 只对参与本轮流转的条目(已登记且未被 exclude,无论是否被抽中)应用 grow/fell;
-        // 冷却中(权重<=0)的条目状态冻结,等待必中恢复或其他规则显式唤醒
+        ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(plannedDrawCount, maxActiveWeight(), weights.size());
+        this.plannedDrawCount = -1;
         for (Map.Entry<K, Double> entry : weights.entrySet()) {
             K key = entry.getKey();
             double oldWeight = entry.getValue();
@@ -204,6 +206,10 @@ public class Forest<K> implements ForestApi<K> {
             double newWeight;
             if (!isDrawn && oldWeight <= 0) {
                 newWeight = oldWeight;
+            } else if (rules instanceof ForestRules.ContextAware) {
+                @SuppressWarnings("unchecked")
+                ForestRules.ContextAware<K> aware = (ForestRules.ContextAware<K>) rules;
+                newWeight = aware.resolve(key, oldWeight, isDrawn, context);
             } else {
                 newWeight = rules.resolve(key, oldWeight, isDrawn);
             }
@@ -211,6 +217,21 @@ public class Forest<K> implements ForestApi<K> {
             entries.add(new ForestStore.ForestEntry<>(key, newWeight));
         }
         store.saveAll(entries);
+    }
+
+    /**
+     * 计算当前池内最大正权重(不含冷却条目),池为空时返回 0。
+     *
+     * @return 最大正权重
+     */
+    private double maxActiveWeight() {
+        double max = 0;
+        for (double weight : weights.values()) {
+            if (weight > max) {
+                max = weight;
+            }
+        }
+        return max;
     }
 
     /**

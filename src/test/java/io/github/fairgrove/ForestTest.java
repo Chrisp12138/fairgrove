@@ -270,4 +270,22 @@ class ForestTest {
         Set<String> drawn = forest.draw(1, Set.of("b"), null);
         assertTrue(drawn.contains("b"));
     }
+
+    @Test
+    void contextAwareRuleSeesPlannedDrawCount() {
+        ForestRules.ContextAware<String> rule = RotationRules.proportionalToDrawCount(1);
+        Forest<String> forest = Forest.<String>builder().rules(rule).build();
+        forest.registerAll(List.of("a", "b", "c", "d", "e", "f"));
+        // 抽 3 个: fellValue = ceil(4/3) - 1 = 1 → 被抽中权重 1+1-1=1(不冷却)
+        Set<String> drawn3 = forest.draw(3);
+        assertEquals(3, drawn3.size());
+        for (String hit : drawn3) {
+            assertEquals(1.0, forest.weights().get(hit), 1e-9, "drawn weight with fell=1");
+        }
+        // 抽 1 个: fellValue = ceil(6/1) - 1 = 5 → 被抽中权重 2+1-5=-2(冷却)
+        Set<String> drawn1 = forest.draw(1);
+        assertEquals(1, drawn1.size());
+        String hit1 = drawn1.iterator().next();
+        assertTrue(forest.weights().get(hit1) <= 0, "single draw should fell hard enough to cool down");
+    }
 }
