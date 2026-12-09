@@ -30,6 +30,13 @@ public interface ForestApi<K> {
     void register(K key);
 
     /**
+     * 批量登记条目。
+     *
+     * @param keys 条目键集合
+     */
+    void registerAll(Iterable<K> keys);
+
+    /**
      * 移除条目及其权重状态。
      *
      * @param key 条目键
@@ -44,6 +51,16 @@ public interface ForestApi<K> {
      * @return 抽中的条目键集合
      */
     Set<K> draw(int k);
+
+    /**
+     * 执行一次抽样并更新权重状态,支持按轮次指定必中/必不中。
+     *
+     * @param k          需要抽取的数量
+     * @param appointIds 本次必中的条目键,可为 null
+     * @param excludeIds 本次必不中的条目键,可为 null
+     * @return 抽中的条目键集合
+     */
+    Set<K> draw(int k, Set<K> appointIds, Set<K> excludeIds);
 
     /**
      * 获取当前全部权重状态。

@@ -112,11 +112,33 @@ public class Forest<K> implements ForestApi<K> {
      * @return 抽中的条目键集合
      */
     public Set<K> draw(int k) {
+        return draw(k, null, null);
+    }
+
+    /**
+     * 执行一次抽样并更新权重状态,支持按轮次指定必中/必不中。
+     *
+     * <p>本次指定的名单与构建时的名单合并:必中并集、必不中并集。
+     *
+     * @param k          需要抽取的数量
+     * @param appointIds 本次必中的条目键,可为 null
+     * @param excludeIds 本次必不中的条目键,可为 null
+     * @return 抽中的条目键集合
+     */
+    public Set<K> draw(int k, Set<K> appointIds, Set<K> excludeIds) {
+        Set<K> effectiveAppoint = new LinkedHashSet<>(appoint);
+        if (appointIds != null) {
+            effectiveAppoint.addAll(appointIds);
+        }
+        Set<K> effectiveExclude = new LinkedHashSet<>(exclude);
+        if (excludeIds != null) {
+            effectiveExclude.addAll(excludeIds);
+        }
         List<K> pool = new ArrayList<>(weights.keySet());
         Set<K> forced = new LinkedHashSet<>();
         List<K> deadForced = new ArrayList<>();
-        for (K key : appoint) {
-            if (!weights.containsKey(key) || exclude.contains(key)) {
+        for (K key : effectiveAppoint) {
+            if (!weights.containsKey(key) || effectiveExclude.contains(key)) {
                 continue;
             }
             // 冷却中的必中条目先恢复到最大权重,再参与砍伐,避免死亡螺旋
@@ -135,8 +157,8 @@ public class Forest<K> implements ForestApi<K> {
             for (K key : deadForced) {
                 candidates.remove(key);
             }
-            if (!exclude.isEmpty()) {
-                candidates.removeAll(exclude);
+            if (!effectiveExclude.isEmpty()) {
+                candidates.removeAll(effectiveExclude);
             }
         }
         // 恢复冷却中的必中条目权重

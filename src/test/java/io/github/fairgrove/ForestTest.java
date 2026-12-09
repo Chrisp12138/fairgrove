@@ -251,4 +251,23 @@ class ForestTest {
         String hit = drawn.iterator().next();
         assertEquals(-2.0, forest.weights().get(hit), 1e-9);
     }
+
+    @Test
+    void perDrawAppointAndExcludeWork() {
+        Forest<String> forest = Forest.rotating(3);
+        forest.registerAll(List.of("a", "b", "c"));
+        // 本轮必中 a、必不中 b,抽 2 个
+        Set<String> drawn = forest.draw(2, Set.of("a"), Set.of("b"));
+        assertTrue(drawn.contains("a"), "per-draw appoint should be drawn");
+        assertFalse(drawn.contains("b"), "per-draw exclude should not be drawn");
+        assertEquals(2, drawn.size());
+    }
+
+    @Test
+    void synchronizedForestSupportsPerDrawConstraints() {
+        ForestApi<String> forest = SynchronizedForest.rotating(3);
+        forest.registerAll(List.of("a", "b", "c"));
+        Set<String> drawn = forest.draw(1, Set.of("b"), null);
+        assertTrue(drawn.contains("b"));
+    }
 }
