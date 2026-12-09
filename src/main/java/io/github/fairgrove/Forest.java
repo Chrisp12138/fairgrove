@@ -39,7 +39,6 @@ public class Forest<K> implements ForestApi<K> {
     private final Random random;
     private final Set<K> appoint;
     private final Set<K> exclude;
-    private int plannedDrawCount = -1;
 
     private Forest(Builder<K> builder) {
         this.store = builder.store;
@@ -73,25 +72,37 @@ public class Forest<K> implements ForestApi<K> {
      * @return 轮转森林实例
      */
     public static <K> Forest<K> rotating(int poolSize) {
+        if (poolSize <= 0) {
+            throw new IllegalArgumentException("poolSize must be positive");
+        }
         return Forest.<K>builder().rules(ForestRules.rotate(poolSize)).build();
     }
 
     /**
      * 登记条目。若条目已存在则忽略,不存在则以初始权重登记。
      *
-     * @param key 条目键
+     * @param key 条目键,不能为 null
      */
     public void register(K key) {
+        if (key == null) {
+            throw new IllegalArgumentException("key must not be null");
+        }
         weights.putIfAbsent(key, 1.0);
     }
 
     /**
      * 批量登记条目。
      *
-     * @param keys 条目键集合
+     * @param keys 条目键集合,不能为 null,元素不能为 null
      */
     public void registerAll(Iterable<K> keys) {
+        if (keys == null) {
+            throw new IllegalArgumentException("keys must not be null");
+        }
         for (K key : keys) {
+            if (key == null) {
+                throw new IllegalArgumentException("key must not be null");
+            }
             weights.putIfAbsent(key, 1.0);
         }
     }
@@ -156,7 +167,9 @@ public class Forest<K> implements ForestApi<K> {
      * @return 抽中的条目键集合
      */
     private Set<K> drawCore(int k, Set<K> appointIds, Set<K> excludeIds, Set<K> candidateScope) {
-        this.plannedDrawCount = k;
+        if (k <= 0) {
+            return new LinkedHashSet<>();
+        }
         Set<K> effectiveAppoint = new LinkedHashSet<>(appoint);
         if (appointIds != null) {
             effectiveAppoint.addAll(appointIds);
@@ -165,12 +178,9 @@ public class Forest<K> implements ForestApi<K> {
         if (excludeIds != null) {
             effectiveExclude.addAll(excludeIds);
         }
-        List<K> pool;
-        if (candidateScope == null) {
-            pool = new ArrayList<>(weights.keySet());
-        } else {
-            pool = new ArrayList<>(candidateScope);
-            pool.removeIf(key -> !weights.containsKey(key));
+        List<K> pool = poolCandidates(candidateScope);
+        if (pool.isEmpty()) {
+            return new LinkedHashSet<>();
         }
         Set<K> activeScope = candidateScope == null ? null : new LinkedHashSet<>(pool);
         Set<K> forced = new LinkedHashSet<>();
@@ -213,7 +223,7 @@ public class Forest<K> implements ForestApi<K> {
         if (remaining < 0) {
             // 必中数量超过 k 时截断
             List<K> truncated = new ArrayList<>(forced).subList(0, k);
-            applyUpdates(truncated, activeScope);
+            applyUpdates(truncated, activeScope, k);
             return new LinkedHashSet<>(truncated);
         }
         List<K> drawn = new ArrayList<>(forced);
@@ -221,8 +231,23 @@ public class Forest<K> implements ForestApi<K> {
         if (remaining > 0) {
             drawn.addAll(WeightedSampler.sampleWithoutReplacement(candidates, weights::get, remaining, random));
         }
-        applyUpdates(drawn, activeScope);
+        applyUpdates(drawn, activeScope, k);
         return new LinkedHashSet<>(drawn);
+    }
+
+    /**
+     * 计算候选范围限定后的抽样池(过滤掉未登记条目)。
+     *
+     * @param candidateScope 候选范围(null 表示全池)
+     * @return 可参与抽样的条目键列表
+     */
+    private List<K> poolCandidates(Set<K> candidateScope) {
+        if (candidateScope == null) {
+            return new ArrayList<>(weights.keySet());
+        }
+        List<K> pool = new ArrayList<>(candidateScope);
+        pool.removeIf(key -> !weights.containsKey(key));
+        return pool;
     }
 
     /**
@@ -241,12 +266,12 @@ public class Forest<K> implements ForestApi<K> {
      *
      * @param drawn       抽中的条目键
      * @param activeScope 本轮参与成长的范围,null 表示全池
+     * @param drawCount   本轮计划抽取数量
      */
-    private void applyUpdates(List<K> drawn, Set<K> activeScope) {
+    private void applyUpdates(List<K> drawn, Set<K> activeScope, int drawCount) {
         Set<K> drawnSet = new LinkedHashSet<>(drawn);
         List<ForestStore.ForestEntry<K>> entries = new ArrayList<>(weights.size());
-        ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(plannedDrawCount, maxActiveWeight(), weights.size());
-        this.plannedDrawCount = -1;
+        ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(drawCount, maxActiveWeight(), weights.size());
         for (Map.Entry<K, Double> entry : weights.entrySet()) {
             K key = entry.getKey();
             double oldWeight = entry.getValue();
@@ -283,12 +308,12 @@ public class Forest<K> implements ForestApi<K> {
     }
 
     /**
-     * 获取当前全部权重状态。
+     * 获取当前全部权重状态的快照副本。
      *
-     * @return 条目键到权重的只读视图
+     * @return 条目键到权重的只读快照
      */
     public Map<K, Double> weights() {
-        return Collections.unmodifiableMap(weights);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(weights));
     }
 
     /**

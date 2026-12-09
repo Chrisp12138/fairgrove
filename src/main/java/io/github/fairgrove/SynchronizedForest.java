@@ -66,6 +66,9 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
      * @return 线程安全的轮转森林
      */
     public static <K> SynchronizedForest<K> rotating(int poolSize) {
+        if (poolSize <= 0) {
+            throw new IllegalArgumentException("poolSize must be positive");
+        }
         return SynchronizedForest.of(Forest.rotating(poolSize));
     }
 

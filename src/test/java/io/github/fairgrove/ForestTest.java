@@ -3,6 +3,7 @@ package io.github.fairgrove;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ForestTest {
@@ -317,5 +319,35 @@ class ForestTest {
         Set<String> drawn = forest.drawFrom(1, Set.of("a", "b", "c"), Set.of("a", "b"));
         assertTrue(drawn.contains("c"));
         assertEquals(1, drawn.size());
+    }
+
+    @Test
+    void nonPositiveDrawCountReturnsEmpty() {
+        Forest<String> forest = Forest.rotating(2);
+        forest.registerAll(List.of("a", "b"));
+        assertTrue(forest.draw(0).isEmpty());
+        assertTrue(forest.draw(-1).isEmpty());
+        assertTrue(forest.drawFrom(0, Set.of("a", "b"), null).isEmpty());
+    }
+
+    @Test
+    void invalidParametersAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> Forest.rotating(0));
+        assertThrows(IllegalArgumentException.class, () -> Forest.rotating(-2));
+        assertThrows(IllegalArgumentException.class, () -> SynchronizedForest.rotating(0));
+        Forest<String> forest = Forest.rotating(2);
+        assertThrows(IllegalArgumentException.class, () -> forest.register(null));
+        assertThrows(IllegalArgumentException.class, () -> forest.registerAll(null));
+        assertThrows(IllegalArgumentException.class, () -> forest.registerAll(Arrays.asList("a", null)));
+    }
+
+    @Test
+    void weightsSnapshotIsDetachedFromInternalState() {
+        Forest<String> forest = Forest.rotating(2);
+        forest.registerAll(List.of("a", "b"));
+        Map<String, Double> snapshot = forest.weights();
+        forest.register("c");
+        assertEquals(2, snapshot.size());
+        assertTrue(forest.weights().containsKey("c"));
     }
 }
