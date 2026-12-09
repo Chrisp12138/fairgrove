@@ -125,6 +125,21 @@ Set<String> drawn = forest.drawFrom(2, candidates, Set.of("in-2"));
 
 `drawFrom` 会把候选范围外的条目冻结:这一轮既不参与抽样,也不执行 `grow`;范围内的条目正常抽样并更新状态。
 
+### 从快照重建(重抽 / 临时副本)
+
+重抽、试抽等"不能污染正式状态"的场景,可以基于当前权重快照构建一个独立森林:
+
+```java
+Forest<String> copy = Forest.<String>builder()
+        .initialWeights(forest.weights())   // 复制当前权重状态
+        .rules(ForestRules.rotate(2))
+        .build();
+
+Set<String> drawn = copy.draw(1);           // 副本抽取,正式森林不受影响
+```
+
+`initialWeights` 与 `ForestStore` 同时使用时,store 加载的条目会覆盖初始权重。
+
 ### 4. 自定义存储
 
 实现 `ForestStore<K>` 接口即可把状态持久化到数据库、Redis 等:

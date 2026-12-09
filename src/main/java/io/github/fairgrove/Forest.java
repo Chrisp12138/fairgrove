@@ -46,9 +46,19 @@ public class Forest<K> implements ForestApi<K> {
         this.random = builder.random;
         this.appoint = builder.appoint == null ? Collections.emptySet() : new LinkedHashSet<>(builder.appoint);
         this.exclude = builder.exclude == null ? Collections.emptySet() : new LinkedHashSet<>(builder.exclude);
+        if (builder.initialWeights != null) {
+            builder.initialWeights.forEach(this::registerWithWeight);
+        }
         for (ForestStore.ForestEntry<K> entry : store.loadAll()) {
             weights.put(entry.getKey(), entry.getWeight());
         }
+    }
+
+    private void registerWithWeight(K key, Double weight) {
+        if (key == null) {
+            throw new IllegalArgumentException("key must not be null");
+        }
+        weights.putIfAbsent(key, weight);
     }
 
     /**
@@ -328,6 +338,22 @@ public class Forest<K> implements ForestApi<K> {
         private Random random = new Random();
         private Set<K> appoint;
         private Set<K> exclude;
+        private Map<K, Double> initialWeights;
+
+        /**
+         * 设置初始权重:以此构建森林的初始状态。
+         *
+         * <p>适用于"从持久化状态重建森林"或"基于快照做临时副本"的场景,
+         * 例如重抽时复制当前权重到一个独立森林,避免污染正式状态。
+         * 与 {@link ForestStore} 同时使用时,store 加载的条目覆盖初始权重。
+         *
+         * @param initialWeights 条目键到初始权重的映射,可为 null
+         * @return 构建器
+         */
+        public Builder<K> initialWeights(Map<K, Double> initialWeights) {
+            this.initialWeights = initialWeights;
+            return this;
+        }
 
         /**
          * 设置状态存储。

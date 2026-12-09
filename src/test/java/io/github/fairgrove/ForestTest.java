@@ -3,6 +3,7 @@ package io.github.fairgrove;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -349,5 +350,39 @@ class ForestTest {
         forest.register("c");
         assertEquals(2, snapshot.size());
         assertTrue(forest.weights().containsKey("c"));
+    }
+
+    @Test
+    void initialWeightsBuildForestWithGivenState() {
+        Forest<String> forest = Forest.<String>builder()
+                .initialWeights(Map.of("a", 5.0, "b", 2.0))
+                .build();
+        Map<String, Double> weights = forest.weights();
+        assertEquals(2, weights.size());
+        assertEquals(5.0, weights.get("a"), 1e-9);
+        assertEquals(2.0, weights.get("b"), 1e-9);
+        assertThrows(IllegalArgumentException.class, () -> Forest.<String>builder()
+                .initialWeights(Collections.singletonMap(null, 1.0))
+                .build());
+    }
+
+    @Test
+    void initialWeightsCanBeRebuiltFromSnapshot() {
+        Forest<String> source = Forest.rotating(2);
+        source.registerAll(List.of("a", "b", "c"));
+        Set<String> first = source.draw(1);
+        String hit = first.iterator().next();
+        // 基于快照构建副本森林:初始状态与源森林一致
+        Forest<String> copy = Forest.<String>builder()
+                .initialWeights(source.weights())
+                .rules(ForestRules.rotate(2))
+                .build();
+        assertEquals(source.weights(), copy.weights());
+        // 副本中砍伐源森林抽中条目,验证初始权重生效
+        Set<String> copyDrawn = copy.draw(1);
+        assertEquals(1, copyDrawn.size());
+        if (copyDrawn.contains(hit)) {
+            assertTrue(copy.weights().get(hit) <= 0);
+        }
     }
 }
