@@ -64,6 +64,29 @@ class WeightedSamplerTest {
     }
 
     @Test
+    void highWeightElementIsNotSystematicallyExcluded() {
+        // 高权重元素在单次抽取中应占明显多数(验证 A-Res 键方向修复:
+        // 旧实现取键最大的 k 个,会把高权重元素系统性排除)
+        List<String> items = new ArrayList<>();
+        items.add("low");
+        items.add("high");
+        WeightFn<String> weightFn = item -> "low".equals(item) ? 1.0 : 9.0;
+        int trials = 20000;
+        int highCount = 0;
+        Random random = new Random(99);
+        for (int i = 0; i < trials; i++) {
+            List<String> picked = WeightedSampler.sampleWithoutReplacement(items, weightFn, 1, random);
+            if (picked.contains("high")) {
+                highCount++;
+            }
+        }
+        double observed = highCount / (double) trials;
+        // 权重 9:1,高权重应抽中约 90%
+        assertTrue(observed > 0.85,
+                "high weight element drawn only " + observed + " of the time");
+    }
+
+    @Test
     void withoutReplacementNeverDuplicates() {
         List<Integer> items = new ArrayList<>();
         for (int i = 0; i < 50; i++) {

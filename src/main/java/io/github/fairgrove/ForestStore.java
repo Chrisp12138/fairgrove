@@ -30,13 +30,36 @@ public interface ForestStore<K> {
     void saveAll(List<ForestEntry<K>> entries);
 
     /**
+     * 保存本轮发生变化的条目状态(增量持久化)。
+     *
+     * <p>默认实现把变化集委托给 {@link #saveAll} 全量保存;实现类可覆写
+     * 此方法以利用增量语义(如 JDBC 只更新变化行),减少持久化开销。
+     *
+     * @param changedEntries 本轮发生变化的条目状态
+     */
+    default void save(List<ForestEntry<K>> changedEntries) {
+        saveAll(changedEntries);
+    }
+
+    /**
+     * 移除指定条目状态。
+     *
+     * <p>默认空实现:仅依赖内存状态管理的场景可忽略;持久化实现
+     * (JDBC/Redis 等)应覆写以同步删除存储中的对应条目。
+     *
+     * @param key 条目键
+     */
+    default void remove(K key) {
+    }
+
+    /**
      * 森林条目状态。
      *
      * @param <K> 条目键类型
      */
     final class ForestEntry<K> {
         private final K key;
-        private double weight;
+        private final double weight;
 
         /**
          * 构造森林条目状态。
@@ -67,13 +90,28 @@ public interface ForestStore<K> {
             return weight;
         }
 
-        /**
-         * 设置当前权重。
-         *
-         * @param weight 当前权重
-         */
-        public void setWeight(double weight) {
-            this.weight = weight;
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof ForestEntry)) {
+                return false;
+            }
+            ForestEntry<?> that = (ForestEntry<?>) other;
+            return Double.compare(weight, that.weight) == 0
+                    && (key == null ? that.key == null : key.equals(that.key));
+        }
+
+        @Override
+        public int hashCode() {
+            int result = key == null ? 0 : key.hashCode();
+            return 31 * result + Double.hashCode(weight);
+        }
+
+        @Override
+        public String toString() {
+            return "ForestEntry{key=" + key + ", weight=" + weight + "}";
         }
     }
 }

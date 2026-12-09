@@ -152,14 +152,18 @@ Forest.<String>builder()
 
 默认提供 `InMemoryForestStore`。
 
-`ForestStore<K>` 只有两个方法:
+`ForestStore<K>` 的核心方法:
 
 ```java
 public interface ForestStore<K> {
     List<ForestEntry<K>> loadAll();                 // 构建时加载全部状态
     void saveAll(List<ForestEntry<K>> entries);     // 每次 draw 后全量保存
+    default void save(List<ForestEntry<K>> changed); // 增量保存变化条目(默认委托 saveAll)
+    default void remove(K key);                     // 移除条目(默认空实现)
 }
 ```
+
+`draw` 默认走 `save` 增量路径:只持久化本轮权重发生变化的条目,实现可覆写 `save` 减少数据库写入量;`register`/`remove` 会同步 `save`/`remove` 保持存储一致。
 
 示例:基于数据库表 `fairgrove_state(key, weight)` 的 JDBC 存储:
 

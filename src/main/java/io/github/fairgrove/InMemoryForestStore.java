@@ -40,4 +40,16 @@ public class InMemoryForestStore<K> implements ForestStore<K> {
             data.put(entry.getKey(), entry);
         }
     }
+
+    /**
+     * 增量保存变化的条目状态。
+     *
+     * @param entries 发生变化的条目状态
+     */
+    @Override
+    public void save(List<ForestStore.ForestEntry<K>> entries) {
+        for (ForestStore.ForestEntry<K> entry : entries) {
+            data.put(entry.getKey(), entry);
+        }
+    }
 }

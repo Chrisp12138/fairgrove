@@ -7,6 +7,7 @@ package io.github.fairgrove;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,7 +51,7 @@ public class Forest<K> implements ForestApi<K> {
             builder.initialWeights.forEach(this::registerWithWeight);
         }
         for (ForestStore.ForestEntry<K> entry : store.loadAll()) {
-            weights.put(entry.getKey(), entry.getWeight());
+            weights.putIfAbsent(entry.getKey(), entry.getWeight());
         }
     }
 
@@ -97,7 +98,9 @@ public class Forest<K> implements ForestApi<K> {
         if (key == null) {
             throw new IllegalArgumentException("key must not be null");
         }
-        weights.putIfAbsent(key, 1.0);
+        if (weights.putIfAbsent(key, 1.0) == null) {
+            store.save(Collections.singletonList(new ForestStore.ForestEntry<>(key, 1.0)));
+        }
     }
 
     /**
@@ -109,11 +112,17 @@ public class Forest<K> implements ForestApi<K> {
         if (keys == null) {
             throw new IllegalArgumentException("keys must not be null");
         }
+        List<ForestStore.ForestEntry<K>> changed = new ArrayList<>();
         for (K key : keys) {
             if (key == null) {
                 throw new IllegalArgumentException("key must not be null");
             }
-            weights.putIfAbsent(key, 1.0);
+            if (weights.putIfAbsent(key, 1.0) == null) {
+                changed.add(new ForestStore.ForestEntry<>(key, 1.0));
+            }
+        }
+        if (!changed.isEmpty()) {
+            store.save(changed);
         }
     }
 
@@ -124,7 +133,11 @@ public class Forest<K> implements ForestApi<K> {
      * @return 移除前是否存在该条目
      */
     public boolean remove(K key) {
-        return weights.remove(key) != null;
+        if (weights.remove(key) != null) {
+            store.remove(key);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -206,28 +219,23 @@ public class Forest<K> implements ForestApi<K> {
                 forced.add(key);
             }
         }
-        List<K> candidates = pool;
+        // 一次性构造候选集:排除必中、冷却必中与必不中条目
+        List<K> candidates;
         if (!forced.isEmpty() || !deadForced.isEmpty() || !effectiveExclude.isEmpty()) {
+            Set<K> excluded = new HashSet<>(effectiveExclude);
+            excluded.addAll(forced);
+            excluded.addAll(deadForced);
             candidates = new ArrayList<>(pool);
-            for (K key : forced) {
-                candidates.remove(key);
-            }
-            for (K key : deadForced) {
-                candidates.remove(key);
-            }
-            if (!effectiveExclude.isEmpty()) {
-                candidates.removeAll(effectiveExclude);
-            }
+            candidates.removeIf(excluded::contains);
+        } else {
+            candidates = pool;
         }
-        // 恢复冷却中的必中条目权重
-        for (K key : deadForced) {
-            double maxWeight = Double.NEGATIVE_INFINITY;
-            for (double weight : weights.values()) {
-                if (weight > maxWeight) {
-                    maxWeight = weight;
-                }
+        // 恢复冷却中的必中条目权重(最大权重只计算一次)
+        if (!deadForced.isEmpty()) {
+            double maxWeight = maxActiveWeight();
+            for (K key : deadForced) {
+                weights.put(key, maxWeight);
             }
-            weights.put(key, maxWeight);
         }
         int remaining = k - forced.size();
         if (remaining < 0) {
@@ -280,7 +288,7 @@ public class Forest<K> implements ForestApi<K> {
      */
     private void applyUpdates(List<K> drawn, Set<K> activeScope, int drawCount) {
         Set<K> drawnSet = new LinkedHashSet<>(drawn);
-        List<ForestStore.ForestEntry<K>> entries = new ArrayList<>(weights.size());
+        List<ForestStore.ForestEntry<K>> changed = new ArrayList<>(drawnSet.size());
         ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(drawCount, maxActiveWeight(), weights.size());
         for (Map.Entry<K, Double> entry : weights.entrySet()) {
             K key = entry.getKey();
@@ -288,7 +296,7 @@ public class Forest<K> implements ForestApi<K> {
             boolean isDrawn = drawnSet.contains(key);
             double newWeight;
             if (!isDrawn && (oldWeight <= 0 || (activeScope != null && !activeScope.contains(key)))) {
-                newWeight = oldWeight;
+                continue;
             } else if (rules instanceof ForestRules.ContextAware) {
                 @SuppressWarnings("unchecked")
                 ForestRules.ContextAware<K> aware = (ForestRules.ContextAware<K>) rules;
@@ -296,10 +304,14 @@ public class Forest<K> implements ForestApi<K> {
             } else {
                 newWeight = rules.resolve(key, oldWeight, isDrawn);
             }
-            entry.setValue(newWeight);
-            entries.add(new ForestStore.ForestEntry<>(key, newWeight));
+            if (Double.compare(newWeight, oldWeight) != 0) {
+                entry.setValue(newWeight);
+                changed.add(new ForestStore.ForestEntry<>(key, newWeight));
+            }
         }
-        store.saveAll(entries);
+        if (!changed.isEmpty()) {
+            store.save(changed);
+        }
     }
 
     /**

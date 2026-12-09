@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -383,6 +384,67 @@ class ForestTest {
         assertEquals(1, copyDrawn.size());
         if (copyDrawn.contains(hit)) {
             assertTrue(copy.weights().get(hit) <= 0);
+        }
+    }
+
+    @Test
+    void incrementalStoreOnlyPersistsChangedEntries() {
+        RecordingForestStore<String> store = new RecordingForestStore<>();
+        Forest<String> forest = Forest.<String>builder().store(store).build();
+        forest.register("a");
+        forest.register("b");
+        // register 写入 2 条初始条目
+        assertEquals(2, store.saved.size());
+        store.saved.clear();
+        Set<String> drawn = forest.draw(1);
+        String hit = drawn.iterator().next();
+        // draw 只保存变化的条目(抽中者砍伐、未抽中者成长,均变化)
+        assertTrue(store.saved.size() <= 2, "draw should persist at most changed entries");
+        assertTrue(store.saved.stream().allMatch(e -> !e.getKey().equals(hit) || e.getWeight() != 1.0));
+        // 重建后与内存一致
+        Forest<String> rebuilt = Forest.<String>builder().store(store).build();
+        assertEquals(forest.weights(), rebuilt.weights());
+    }
+
+    @Test
+    void removeSyncsWithStore() {
+        RecordingForestStore<String> store = new RecordingForestStore<>();
+        Forest<String> forest = Forest.<String>builder().store(store).build();
+        forest.register("a");
+        forest.register("b");
+        assertTrue(forest.remove("a"));
+        assertEquals(List.of("a"), store.removed);
+        assertFalse(forest.weights().containsKey("a"));
+    }
+
+    /** 记录 save/remove 调用的测试存储。 */
+    private static final class RecordingForestStore<K> implements ForestStore<K> {
+        final Map<K, ForestStore.ForestEntry<K>> data = new LinkedHashMap<>();
+        final List<ForestStore.ForestEntry<K>> saved = new ArrayList<>();
+        final List<K> removed = new ArrayList<>();
+
+        @Override
+        public List<ForestStore.ForestEntry<K>> loadAll() {
+            return new ArrayList<>(data.values());
+        }
+
+        @Override
+        public void saveAll(List<ForestStore.ForestEntry<K>> entries) {
+            for (ForestStore.ForestEntry<K> entry : entries) {
+                data.put(entry.getKey(), entry);
+            }
+        }
+
+        @Override
+        public void save(List<ForestStore.ForestEntry<K>> entries) {
+            saved.addAll(entries);
+            saveAll(entries);
+        }
+
+        @Override
+        public void remove(K key) {
+            removed.add(key);
+            data.remove(key);
         }
     }
 }

@@ -79,9 +79,9 @@ public final class WeightedSampler {
         }
         // A-Res 变体:为每个元素生成指数键 key = -ln(U) / weight,取键最小的 k 个。
         // 与论文的 key = U^(1/weight) 取最大在数学上等价(单调变换),且避免 Math.pow。
-        // 用小顶堆维护当前最大的 k 个键,遍历一遍即可。
+        // 用大顶堆维护当前最小的 k 个键(堆顶为其中最大的,即淘汰阈值),遍历一遍即可。
         java.util.PriorityQueue<Scored<T>> heap = new java.util.PriorityQueue<>(n,
-                (a, b) -> Double.compare(a.score, b.score));
+                (a, b) -> Double.compare(b.score, a.score));
         double threshold = Double.POSITIVE_INFINITY;
         for (int i = 0; i < n; i++) {
             Scored<T> candidate = pool.get(i);
