@@ -6,6 +6,8 @@
 package io.github.fairgrove;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 森林状态存储接口。
@@ -14,6 +16,63 @@ import java.util.List;
  * 便于替换为内存、JDBC、Redis 等不同实现。
  */
 public interface ForestStore<K> {
+
+    /** 支持原子读取及按版本提交增量的存储。 */
+    interface Versioned<K> extends ForestStore<K> {
+        /** 同时读取条目、版本及轮次。 */
+        State<K> loadState();
+
+        /** 仅在版本匹配时原子写入增量、删除项和轮次，版本加一。 */
+        boolean compareAndSet(long expectedVersion, long nextRound,
+                              List<ForestEntry<K>> changes, Set<K> removed);
+
+        @Override
+        default List<ForestEntry<K>> loadAll() {
+            return loadState().entries();
+        }
+
+        @Override
+        default void saveAll(List<ForestEntry<K>> entries) {
+            throw new UnsupportedOperationException("Use compareAndSet");
+        }
+
+        @Override
+        default void remove(K key) {
+            throw new UnsupportedOperationException("Use compareAndSet");
+        }
+    }
+
+    /** 原子读取的持久化状态。 */
+    final class State<K> {
+        private final long version;
+        private final long round;
+        private final List<ForestEntry<K>> entries;
+
+        /** 构造一致的版本快照。 */
+        public State(long version, long round, List<ForestEntry<K>> entries) {
+            if (round < 0 || version < round) {
+                throw new IllegalArgumentException("Expected 0 <= round <= version");
+            }
+            this.version = version;
+            this.round = round;
+            this.entries = List.copyOf(entries);
+        }
+
+        /** 存储版本。 */
+        public long version() {
+            return version;
+        }
+
+        /** 已提交的轮次。 */
+        public long round() {
+            return round;
+        }
+
+        /** 已登记的条目状态。 */
+        public List<ForestEntry<K>> entries() {
+            return entries;
+        }
+    }
 
     /**
      * 加载全部条目状态。
@@ -44,12 +103,12 @@ public interface ForestStore<K> {
     /**
      * 移除指定条目状态。
      *
-     * <p>默认空实现:仅依赖内存状态管理的场景可忽略;持久化实现
-     * (JDBC/Redis 等)应覆写以同步删除存储中的对应条目。
+     * <p>持久化实现应显式支持删除，避免恢复时重新加载已删除的对象。
      *
      * @param key 条目键
      */
     default void remove(K key) {
+        throw new UnsupportedOperationException("Store does not support removal");
     }
 
     /**
@@ -60,6 +119,9 @@ public interface ForestStore<K> {
     final class ForestEntry<K> {
         private final K key;
         private final double weight;
+        private final long selectionCount;
+        private final int remainingCooldown;
+        private final double opportunityBalance;
 
         /**
          * 构造森林条目状态。
@@ -68,8 +130,40 @@ public interface ForestStore<K> {
          * @param weight 当前权重
          */
         public ForestEntry(K key, double weight) {
-            this.key = key;
+            this(key, weight, 0, 0);
+        }
+
+        /** 构造包含均衡计数和剩余冷却轮数的条目。 */
+        public ForestEntry(K key, double weight, long selectionCount, int remainingCooldown) {
+            this(key, weight, selectionCount, remainingCooldown, 0);
+        }
+
+        /** 构造完整条目，机会差额为累计公平份额减随机入选次数。 */
+        public ForestEntry(K key, double weight, long selectionCount, int remainingCooldown, double opportunityBalance) {
+            this.key = Objects.requireNonNull(key, "key");
+            if (!Double.isFinite(weight) || !Double.isFinite(opportunityBalance)
+                    || selectionCount < 0 || remainingCooldown < 0) {
+                throw new IllegalArgumentException("Invalid entry state for " + key);
+            }
             this.weight = weight;
+            this.selectionCount = selectionCount;
+            this.remainingCooldown = remainingCooldown;
+            this.opportunityBalance = opportunityBalance;
+        }
+
+        /** 机会均衡模式累计差额，正数表示应优先抽取。 */
+        public double getOpportunityBalance() {
+            return opportunityBalance;
+        }
+
+        /** 均衡模式累计入选次数。 */
+        public long getSelectionCount() {
+            return selectionCount;
+        }
+
+        /** 冷却模式剩余禁抽轮数。 */
+        public int getRemainingCooldown() {
+            return remainingCooldown;
         }
 
         /**
@@ -99,19 +193,21 @@ public interface ForestStore<K> {
                 return false;
             }
             ForestEntry<?> that = (ForestEntry<?>) other;
-            return Double.compare(weight, that.weight) == 0
-                    && (key == null ? that.key == null : key.equals(that.key));
+            return Double.compare(weight, that.weight) == 0 && key.equals(that.key)
+                    && selectionCount == that.selectionCount && remainingCooldown == that.remainingCooldown
+                    && Double.compare(opportunityBalance, that.opportunityBalance) == 0;
         }
 
         @Override
         public int hashCode() {
-            int result = key == null ? 0 : key.hashCode();
-            return 31 * result + Double.hashCode(weight);
+            return Objects.hash(key, weight, selectionCount, remainingCooldown, opportunityBalance);
         }
 
         @Override
         public String toString() {
-            return "ForestEntry{key=" + key + ", weight=" + weight + "}";
+            return "ForestEntry{key=" + key + ", weight=" + weight + ", selectionCount="
+                    + selectionCount + ", remainingCooldown=" + remainingCooldown
+                    + ", opportunityBalance=" + opportunityBalance + "}";
         }
     }
 }

@@ -7,11 +7,45 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WeightedSamplerTest {
+
+    @Test
+    void oneWeightLookupPerPositionAndNoRandomnessWhenEveryoneFits() {
+        List<Integer> items = List.of(1, 2, 3, 4, 5);
+        AtomicInteger lookups = new AtomicInteger();
+        Random random = new Random(42);
+        List<Integer> selected = WeightedSampler.sampleWithoutReplacement(items, item -> {
+            lookups.incrementAndGet();
+            return item % 2;
+        }, Integer.MAX_VALUE, random);
+        assertEquals(List.of(1, 3, 5), selected);
+        assertEquals(items.size(), lookups.get());
+        assertEquals(new Random(42).nextLong(), random.nextLong());
+    }
+
+    @Test
+    void streamingSelectionMatchesSortedExponentialKeys() {
+        List<Integer> items = new ArrayList<>();
+        for (int index = 1; index <= 1000; index++) {
+            items.add(index);
+        }
+        Random reference = new Random(99);
+        Map<Integer, Double> scores = new HashMap<>();
+        items.forEach(item -> scores.put(item, -Math.log(reference.nextDouble()) / item));
+        AtomicInteger lookups = new AtomicInteger();
+        List<Integer> actual = WeightedSampler.sampleWithoutReplacement(items, item -> {
+            lookups.incrementAndGet();
+            return item;
+        }, 20, new Random(99));
+        items.sort(java.util.Comparator.comparingDouble(scores::get));
+        assertEquals(items.size(), lookups.get());
+        assertEquals(new java.util.HashSet<>(items.subList(0, 20)), new java.util.HashSet<>(actual));
+    }
 
     @Test
     void emptyInputReturnsEmpty() {

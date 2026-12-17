@@ -6,6 +6,7 @@
 package io.github.fairgrove;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -21,7 +22,7 @@ import java.util.Set;
  * Forest<String> plain = Forest.<String>builder()
  *         .rules(...)
  *         .build();
- * Forest<String> forest = SynchronizedForest.of(plain);
+ * ForestApi<String> forest = SynchronizedForest.of(plain);
  * forest.draw(1);   // 并发安全
  * }</pre>
  *
@@ -32,11 +33,12 @@ import java.util.Set;
  */
 public final class SynchronizedForest<K> implements ForestApi<K> {
 
-    private final Forest<K> delegate;
-    private final Object lock = new Object();
+    private final ForestApi<K> delegate;
+    private final Object lock;
 
-    private SynchronizedForest(Forest<K> delegate) {
-        this.delegate = delegate;
+    private SynchronizedForest(ForestApi<K> delegate) {
+        this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.lock = delegate;
     }
 
     /**
@@ -52,9 +54,7 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
             SynchronizedForest<K> synced = (SynchronizedForest<K>) forest;
             return synced;
         }
-        @SuppressWarnings("unchecked")
-        Forest<K> plain = (Forest<K>) forest;
-        return new SynchronizedForest<>(plain);
+        return new SynchronizedForest<>(forest);
     }
 
     /**
@@ -83,6 +83,20 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
     public boolean remove(K key) {
         synchronized (lock) {
             return delegate.remove(key);
+        }
+    }
+
+    @Override
+    public void sync(Iterable<K> keys) {
+        synchronized (lock) {
+            delegate.sync(keys);
+        }
+    }
+
+    @Override
+    public Set<K> drawFromCurrent(int count, Iterable<K> currentIds) {
+        synchronized (lock) {
+            return delegate.drawFromCurrent(count, currentIds);
         }
     }
 
@@ -118,6 +132,48 @@ public final class SynchronizedForest<K> implements ForestApi<K> {
     public Map<K, Double> weights() {
         synchronized (lock) {
             return delegate.weights();
+        }
+    }
+
+    @Override
+    public DrawResult<K> draw(DrawRequest<K> request) {
+        synchronized (lock) {
+            return delegate.draw(request);
+        }
+    }
+
+    @Override
+    public DrawResult<K> preview(DrawRequest<K> request) {
+        synchronized (lock) {
+            return delegate.preview(request);
+        }
+    }
+
+    @Override
+    public DrawResult<K> commit(DrawResult<K> preview) {
+        synchronized (lock) {
+            return delegate.commit(preview);
+        }
+    }
+
+    @Override
+    public ForestSnapshot<K> snapshot() {
+        synchronized (lock) {
+            return delegate.snapshot();
+        }
+    }
+
+    @Override
+    public DrawSession<K> session() {
+        synchronized (lock) {
+            return delegate.session();
+        }
+    }
+
+    @Override
+    public DrawSession<K> session(Iterable<K> currentIds) {
+        synchronized (lock) {
+            return delegate.session(currentIds);
         }
     }
 

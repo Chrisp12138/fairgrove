@@ -71,19 +71,8 @@ class ForestTest {
 
     @Test
     void fairnessOverRounds() {
-        // 6 个条目,每轮抽 2 个,砍 2 长 1:被抽次数应趋于均匀
         Forest<String> forest = Forest.<String>builder()
-                .rules(new ForestRules<String>() {
-                    @Override
-                    public double grow(String key, double oldWeight, double newWeight) {
-                        return oldWeight + 1;
-                    }
-
-                    @Override
-                    public double fell(String key, double oldWeight, double newWeight) {
-                        return oldWeight - 2;
-                    }
-                })
+                .balanced()
                 .random(new Random(123))
                 .build();
         List<String> items = new ArrayList<>();
@@ -97,19 +86,15 @@ class ForestTest {
             counts.put(key, 0);
         }
         for (int round = 0; round < 600; round++) {
-            for (String key : forest.draw(2)) {
+            Set<String> selected = forest.draw(2);
+            assertEquals(2, selected.size());
+            for (String key : selected) {
                 counts.merge(key, 1, Integer::sum);
             }
+            assertTrue(Collections.max(counts.values()) - Collections.min(counts.values()) <= 1);
         }
-        int max = 0;
-        int min = Integer.MAX_VALUE;
-        for (int count : counts.values()) {
-            max = Math.max(max, count);
-            min = Math.min(min, count);
-        }
-        // 期望每个条目约 200 次,最大最小差不应超过均值的 40%
-        assertTrue(max - min < 0.4 * (2.0 * 600 / 6),
-                "fairness broken: counts=" + counts);
+        assertEquals(1200, counts.values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(200, Collections.min(counts.values()));
     }
 
     @Test

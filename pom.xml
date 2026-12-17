@@ -6,11 +6,11 @@
 
     <groupId>io.github.chrisp12138</groupId>
     <artifactId>fairgrove</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>fairgrove</name>
-    <description>Weighted random sampling without replacement (WRSWOR) with a fair-rotation forest state machine, for Java.</description>
+    <description>A lightweight Java library for weighted sampling, fair rotation, and stateful random selection.</description>
     <url>https://github.com/Chrisp12138/fairgrove</url>
 
     <licenses>

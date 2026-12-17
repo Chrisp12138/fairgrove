@@ -18,9 +18,13 @@ package io.github.fairgrove;
  */
 public interface ForestRules<K> {
 
+    /** 非正权重在本轮抽取前的恢复值，默认保持冻结。 */
+    default double recover(K key, double weight) {
+        return weight;
+    }
+
     /**
-     * 本轮抽取数量,由 {@code Forest.draw} 在应用规则前设置;
-     * 仅供需要"按本轮抽取数计算砍伐力度"的规则读取。
+     * 保留旧规则的兼容入口，获取本轮计划数请使用 {@link ContextAware} 和 {@link DrawContext}。
      *
      * @return 本轮抽取数量,未设置时为 -1
      */
@@ -99,7 +103,7 @@ public interface ForestRules<K> {
         }
 
         /**
-         * 本轮可参与的池子大小(登记条目数,含被抽中与未抽中)。
+         * 本轮范围内未被排除的登记条目数，包含处于冷却中的对象。
          *
          * @return 池子大小
          */
@@ -112,7 +116,7 @@ public interface ForestRules<K> {
      * 轮次感知规则:可读取 {@link DrawContext}(本轮抽取数、池内最大权重)计算更新。
      *
      * <p>典型用途:砍伐值随本轮抽取数变化(如 {@code fellValue = ceil(poolSize / drawCount) - 1},
-     * 每轮抽得越多、单棵被砍越狠,保证整池在一个完整轮转周期内均匀走完)。
+     * 计划抽取比例越低，扣减越多)。
      *
      * @param <K> 条目键类型
      */
@@ -138,16 +142,22 @@ public interface ForestRules<K> {
     }
 
     /**
-     * 等概率轮转规则:未抽中 +1,抽中砍 {@code poolSize},冷却约 {@code poolSize} 轮。
+     * 加权轮转规则。未抽中时增加 1，非正权重在每轮抽取前恢复 1。
      *
-     * <p>适用于"每轮抽 N 个、每个条目被抽后隔 N 轮才可再抽"的场景。
-     *
-     * @param poolSize 池子大小(单轮最大抽取数)
+     * @param poolSize 抽中时扣减的权重
      * @param <K>      条目键类型
      * @return 轮转规则
      */
     static <K> ForestRules<K> rotate(int poolSize) {
+        if (poolSize <= 0) {
+            throw new IllegalArgumentException("poolSize must be positive");
+        }
         return new ForestRules<K>() {
+            @Override
+            public double recover(K key, double weight) {
+                return weight + 1;
+            }
+
             @Override
             public double grow(K key, double oldWeight, double suggestedWeight) {
                 return oldWeight + 1;

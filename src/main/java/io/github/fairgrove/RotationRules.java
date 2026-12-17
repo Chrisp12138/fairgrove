@@ -18,7 +18,7 @@ public final class RotationRules {
     }
 
     /**
-     * 比例轮转规则:本轮抽取数越多,单棵被砍越狠。
+     * 比例轮转规则，计划抽取比例越低，扣减越多。
      *
      * <p>砍伐值 {@code fellValue = ceil(poolSize / drawCount) - 1},即
      * "整池要抽多少轮才能轮完,被抽中者就要冷却多少轮减一"。
@@ -29,7 +29,15 @@ public final class RotationRules {
      * @return 轮次感知的比例轮转规则
      */
     public static <K> ForestRules.ContextAware<K> proportionalToDrawCount(double growth) {
+        if (!Double.isFinite(growth) || growth <= 0) {
+            throw new IllegalArgumentException("growth must be positive and finite");
+        }
         return new ForestRules.ContextAware<K>() {
+            @Override
+            public double recover(K key, double weight) {
+                return weight + growth;
+            }
+
             @Override
             public double grow(K key, double oldWeight, double suggestedWeight) {
                 return oldWeight + growth;

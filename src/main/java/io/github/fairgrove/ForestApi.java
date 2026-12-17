@@ -36,6 +36,11 @@ public interface ForestApi<K> {
      */
     void registerAll(Iterable<K> keys);
 
+    /** 用完整名单同步成员，永久删除缺席者的历史。空名单清空森林。 */
+    default void sync(Iterable<K> keys) {
+        throw new UnsupportedOperationException("Membership synchronization is not supported");
+    }
+
     /**
      * 移除条目及其权重状态。
      *
@@ -83,6 +88,47 @@ public interface ForestApi<K> {
      * @return 抽中的条目键集合
      */
     Set<K> drawFrom(int k, Set<K> candidates, Set<K> excludeIds);
+
+    /** 仅在候选子集中抽取。 */
+    default Set<K> drawFrom(int count, Set<K> candidates) {
+        return drawFrom(count, candidates, null);
+    }
+
+    /** 限定在本轮实时名单内抽取，提交时登记新增对象。 */
+    default Set<K> drawFromCurrent(int count, Iterable<K> currentIds) {
+        return new java.util.LinkedHashSet<>(draw(DrawRequest.<K>of(Math.max(0, count))
+                .currentCandidates(currentIds).build()).selected());
+    }
+
+    /** 根据本轮条件抽取并提交。 */
+    default DrawResult<K> draw(DrawRequest<K> request) {
+        throw new UnsupportedOperationException("Draw requests are not supported");
+    }
+
+    /** 预抽，不更新条目、轮次或存储。 */
+    default DrawResult<K> preview(DrawRequest<K> request) {
+        throw new UnsupportedOperationException("Previews are not supported");
+    }
+
+    /** 确认当前森林当前版本产生的预抽结果。 */
+    default DrawResult<K> commit(DrawResult<K> preview) {
+        throw new UnsupportedOperationException("Previews are not supported");
+    }
+
+    /** 获取独立的状态快照。 */
+    default ForestSnapshot<K> snapshot() {
+        throw new UnsupportedOperationException("Snapshots are not supported");
+    }
+
+    /** 开启多阶段抽取，共享一次状态更新。 */
+    default DrawSession<K> session() {
+        throw new UnsupportedOperationException("Sessions are not supported");
+    }
+
+    /** 开启限定在实时名单内的会话，所有阶段共享该范围上限。 */
+    default DrawSession<K> session(Iterable<K> currentIds) {
+        throw new UnsupportedOperationException("Scoped sessions are not supported");
+    }
 
     /**
      * 获取当前全部权重状态。

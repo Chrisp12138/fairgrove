@@ -5,428 +5,388 @@
  */
 package io.github.fairgrove;
 
+import io.github.fairgrove.ForestStore.ForestEntry;
+
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.ConcurrentModificationException;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * 公平轮转森林状态机。
- *
- * <p>在加权随机不放回抽样的基础上,维护每个条目的权重状态:
- * <ul>
- *   <li>被抽中的条目被“砍伐”,权重削减;</li>
- *   <li>未被抽中的条目“长高”,权重增长;</li>
- *   <li>权重小于等于 0 的条目进入冷却期,不再参与抽样。</li>
- * </ul>
- * 该机制保证条目在时间维度上被均匀、随机地轮巡,避免近期重复抽取。
- *
- * <p>状态通过 {@link ForestStore} 持久化,可替换为内存、JDBC、Redis 等实现。
- *
- * <p>线程安全:本类非线程安全,外部调用需自行同步(如仅在单线程或加锁环境下使用)。
- *
- * @param <K> 条目键类型
- */
+/** 有状态的不放回抽取。多线程共享时通过 {@link SynchronizedForest} 访问。 */
 public class Forest<K> implements ForestApi<K> {
 
-    private final Map<K, Double> weights = new LinkedHashMap<>();
+    /** 内置抽取模式，WEIGHTED 使用可定制的权重规则。 */
+    public enum Mode {
+        RANDOM, WEIGHTED, ADAPTIVE, BALANCED, COOLDOWN, OPPORTUNITY_BALANCED
+    }
+
+    private final Map<K, ForestEntry<K>> entries = new LinkedHashMap<>();
     private final ForestStore<K> store;
-    private final ForestRules<K> rules;
-    private final Random random;
-    private final Set<K> appoint;
-    private final Set<K> exclude;
+    private final Object owner = new Object();
+    private final DrawEngine<K> engine;
+    private long version;
+    private long round;
 
     private Forest(Builder<K> builder) {
-        this.store = builder.store;
-        this.rules = builder.rules;
-        this.random = builder.random;
-        this.appoint = builder.appoint == null ? Collections.emptySet() : new LinkedHashSet<>(builder.appoint);
-        this.exclude = builder.exclude == null ? Collections.emptySet() : new LinkedHashSet<>(builder.exclude);
+        store = builder.store;
+        engine = new DrawEngine<>(entries, builder.mode, builder.rules, builder.cooldown,
+                builder.appoint, builder.exclude, builder.random);
+        if (store instanceof ForestStore.Versioned) {
+            ForestStore.State<K> loaded = ((ForestStore.Versioned<K>) store).loadState();
+            version = loaded.version();
+            round = loaded.round();
+            load(loaded.entries());
+        } else if (store != null) {
+            load(store.loadAll());
+        }
         if (builder.initialWeights != null) {
-            builder.initialWeights.forEach(this::registerWithWeight);
-        }
-        for (ForestStore.ForestEntry<K> entry : store.loadAll()) {
-            weights.putIfAbsent(entry.getKey(), entry.getWeight());
+            List<ForestEntry<K>> additions = new ArrayList<>();
+            builder.initialWeights.forEach((key, weight) -> {
+                if (key == null || weight == null || !Double.isFinite(weight)) {
+                    throw new IllegalArgumentException("Expected non-null key and finite weight");
+                }
+                if (!entries.containsKey(key)) {
+                    additions.add(new ForestEntry<>(key, weight));
+                }
+            });
+            if (!additions.isEmpty()) {
+                persist(additions, Collections.emptySet(), round);
+            }
         }
     }
 
-    private void registerWithWeight(K key, Double weight) {
-        if (key == null) {
-            throw new IllegalArgumentException("key must not be null");
+    private void load(List<ForestEntry<K>> changes) {
+        for (ForestEntry<K> entry : changes) {
+            entries.put(entry.getKey(), entry);
         }
-        weights.putIfAbsent(key, weight);
     }
 
-    /**
-     * 创建森林构建器。
-     *
-     * @param <K> 条目键类型
-     * @return 构建器
-     */
+    /** 创建可定制的加权森林。 */
     public static <K> Builder<K> builder() {
         return new Builder<>();
     }
 
-    /**
-     * 最简构造:等概率轮转森林,未抽中 +1、抽中砍 {@code poolSize}。
-     *
-     * <p>等价于 {@code Forest.builder().rules(ForestRules.rotate(poolSize)).build()},
-     * 适合不想显式配置规则、只用默认轮转语义的场景。
-     *
-     * @param poolSize 池子大小(单轮最大抽取数)
-     * @param <K>      条目键类型
-     * @return 轮转森林实例
-     */
-    public static <K> Forest<K> rotating(int poolSize) {
-        if (poolSize <= 0) {
-            throw new IllegalArgumentException("poolSize must be positive");
-        }
-        return Forest.<K>builder().rules(ForestRules.rotate(poolSize)).build();
+    /** 兼容原有的加权轮转，参数表示命中后扣减的权重。 */
+    public static <K> Forest<K> rotating(int penalty) {
+        return Forest.<K>builder().rules(ForestRules.rotate(penalty)).build();
     }
 
-    /**
-     * 登记条目。若条目已存在则忽略,不存在则以初始权重登记。
-     *
-     * @param key 条目键,不能为 null
-     */
+    /** 每轮等概率抽取。 */
+    public static <K> Forest<K> random(Iterable<K> keys) {
+        return Forest.<K>builder().uniform().buildWith(keys);
+    }
+
+    /** 相同入选次数的对象随机打破平局，优先选择入选次数最少的对象。 */
+    public static <K> Forest<K> balanced(Iterable<K> keys) {
+        return Forest.<K>builder().balanced().buildWith(keys);
+    }
+
+    /** 从实际参与的阶段累计公平份额，优先抽取份额差额最大的成员。 */
+    public static <K> Forest<K> opportunityBalanced(Iterable<K> keys) {
+        return Forest.<K>builder().opportunityBalanced().buildWith(keys);
+    }
+
+    /** 未抽中时权重增加 1，抽中时权重减半。 */
+    public static <K> Forest<K> adaptive(Iterable<K> keys) {
+        return Forest.<K>builder().adaptive().buildWith(keys);
+    }
+
+    /** 入选后跳过接下来指定数量的参与轮次。 */
+    public static <K> Forest<K> cooldown(Iterable<K> keys, int rounds) {
+        return Forest.<K>builder().cooldown(rounds).buildWith(keys);
+    }
+
+    /** 从快照恢复独立的内存实例，重新创建随机源。 */
+    public static <K> Forest<K> restore(ForestSnapshot<K> snapshot) {
+        return restore(snapshot, snapshot.rules);
+    }
+
+    /** 从快照恢复，并由调用方重新绑定权重规则。 */
+    public static <K> Forest<K> restore(ForestSnapshot<K> snapshot, ForestRules<K> rules) {
+        Builder<K> builder = Forest.<K>builder().appoint(snapshot.appoint).exclude(snapshot.exclude);
+        builder.mode = snapshot.mode;
+        builder.rules = Objects.requireNonNull(rules, "rules");
+        builder.cooldown = snapshot.cooldown;
+        Forest<K> forest = builder.build();
+        forest.entries.putAll(snapshot.entries());
+        forest.version = snapshot.version();
+        forest.round = snapshot.round();
+        return forest;
+    }
+
+    @Override
+    public ForestSnapshot<K> snapshot() {
+        return new ForestSnapshot<>(entries, version, round, engine.mode, engine.rules,
+                engine.cooldown, engine.appoint, engine.exclude);
+    }
+
+    @Override
+    public Map<K, Double> weights() {
+        Map<K, Double> copy = new LinkedHashMap<>();
+        entries.forEach((key, entry) -> copy.put(key, entry.getWeight()));
+        return Collections.unmodifiableMap(copy);
+    }
+
+    @Override
     public void register(K key) {
-        if (key == null) {
-            throw new IllegalArgumentException("key must not be null");
-        }
-        if (weights.putIfAbsent(key, 1.0) == null) {
-            store.save(Collections.singletonList(new ForestStore.ForestEntry<>(key, 1.0)));
-        }
+        registerAll(Collections.singleton(key));
     }
 
-    /**
-     * 批量登记条目。
-     *
-     * @param keys 条目键集合,不能为 null,元素不能为 null
-     */
+    @Override
     public void registerAll(Iterable<K> keys) {
         if (keys == null) {
             throw new IllegalArgumentException("keys must not be null");
         }
-        List<ForestStore.ForestEntry<K>> changed = new ArrayList<>();
+        Map<K, ForestEntry<K>> additions = new LinkedHashMap<>();
         for (K key : keys) {
             if (key == null) {
                 throw new IllegalArgumentException("key must not be null");
             }
-            if (weights.putIfAbsent(key, 1.0) == null) {
-                changed.add(new ForestStore.ForestEntry<>(key, 1.0));
+            if (!entries.containsKey(key)) {
+                additions.computeIfAbsent(key, item -> new ForestEntry<>(item, 1.0));
             }
         }
-        if (!changed.isEmpty()) {
-            store.save(changed);
+        if (!additions.isEmpty()) {
+            persist(new ArrayList<>(additions.values()), Collections.emptySet(), round);
         }
     }
 
-    /**
-     * 移除条目及其权重状态。
-     *
-     * @param key 条目键
-     * @return 移除前是否存在该条目
-     */
+    @Override
+    public void sync(Iterable<K> keys) {
+        Set<K> current = DrawRequest.keys(keys);
+        Set<K> removed = new LinkedHashSet<>(entries.keySet());
+        removed.removeAll(current);
+        if (!removed.isEmpty() && store != null && !(store instanceof ForestStore.Versioned)) {
+            throw new UnsupportedOperationException("Atomic removal during sync requires a versioned store");
+        }
+        List<ForestEntry<K>> additions = new ArrayList<>();
+        for (K key : current) {
+            if (!entries.containsKey(key)) {
+                additions.add(new ForestEntry<>(key, 1.0));
+            }
+        }
+        if (!additions.isEmpty() || !removed.isEmpty()) {
+            persist(additions, Collections.unmodifiableSet(removed), round);
+        }
+    }
+
+    @Override
     public boolean remove(K key) {
-        if (weights.remove(key) != null) {
-            store.remove(key);
-            return true;
+        if (!entries.containsKey(key)) {
+            return false;
         }
-        return false;
+        persist(Collections.emptyList(), Collections.singleton(key), round);
+        return true;
     }
 
-    /**
-     * 执行一次抽样并更新权重状态。
-     *
-     * @param k 需要抽取的数量
-     * @return 抽中的条目键集合
-     */
-    public Set<K> draw(int k) {
-        return draw(k, null, null);
-    }
-
-    /**
-     * 执行一次抽样并更新权重状态,支持按轮次指定必中/必不中。
-     *
-     * <p>本次指定的名单与构建时的名单合并:必中并集、必不中并集。
-     *
-     * @param k          需要抽取的数量
-     * @param appointIds 本次必中的条目键,可为 null
-     * @param excludeIds 本次必不中的条目键,可为 null
-     * @return 抽中的条目键集合
-     */
-    public Set<K> draw(int k, Set<K> appointIds, Set<K> excludeIds) {
-        return drawCore(k, appointIds, excludeIds, null);
-    }
-
-    /**
-     * 从指定候选子集中抽样,子集外条目本轮状态冻结(不参与抽样也不成长)。
-     *
-     * <p>适用于"只在某个标签/分组内抽取"的场景:候选外的条目保持原权重,
-     * 候选内的条目正常参与抽样并按规则更新。子集外的必中条目本轮被忽略,
-     * 构建时的全局必中/必不中名单仍生效(与候选集求交集)。
-     *
-     * @param k            需要抽取的数量
-     * @param candidateIds 候选条目键集合(本轮抽样的范围),null 等价于全池
-     * @param excludeIds   在候选内额外必不中的条目键,可为 null
-     * @return 抽中的条目键集合
-     */
-    public Set<K> drawFrom(int k, Set<K> candidateIds, Set<K> excludeIds) {
-        return drawCore(k, appoint, excludeIds, candidateIds);
-    }
-
-    /**
-     * 抽样核心:支持按轮次约束与候选范围限定。
-     *
-     * @param k              需要抽取的数量
-     * @param appointIds     本次必中的条目键(null 用全局名单)
-     * @param excludeIds     本次必不中的条目键(null 用全局名单)
-     * @param candidateScope 候选范围限定(null 表示全池)
-     * @return 抽中的条目键集合
-     */
-    private Set<K> drawCore(int k, Set<K> appointIds, Set<K> excludeIds, Set<K> candidateScope) {
-        if (k <= 0) {
-            return new LinkedHashSet<>();
+    private void persist(List<ForestEntry<K>> changes, Set<K> removed, long nextRound) {
+        if (store instanceof ForestStore.Versioned) {
+            ForestStore.Versioned<K> versioned = (ForestStore.Versioned<K>) store;
+            if (!versioned.compareAndSet(version, nextRound, Collections.unmodifiableList(changes), removed)) {
+                throw new ConcurrentModificationException("Store changed. Reload the forest before retrying");
+            }
+        } else if (store != null) {
+            if (!changes.isEmpty()) {
+                store.save(Collections.unmodifiableList(changes));
+            }
+            removed.forEach(store::remove);
         }
-        Set<K> effectiveAppoint = new LinkedHashSet<>(appoint);
+        removed.forEach(entries::remove);
+        load(changes);
+        round = nextRound;
+        version++;
+    }
+
+    @Override
+    public Set<K> draw(int count) {
+        return draw(count, null, null);
+    }
+
+    @Override
+    public Set<K> draw(int count, Set<K> appointIds, Set<K> excludeIds) {
+        DrawRequest.Builder<K> request = DrawRequest.of(Math.max(0, count));
         if (appointIds != null) {
-            effectiveAppoint.addAll(appointIds);
+            request.appoint(appointIds);
         }
-        Set<K> effectiveExclude = new LinkedHashSet<>(exclude);
         if (excludeIds != null) {
-            effectiveExclude.addAll(excludeIds);
+            request.exclude(excludeIds);
         }
-        List<K> pool = poolCandidates(candidateScope);
-        if (pool.isEmpty()) {
-            return new LinkedHashSet<>();
-        }
-        Set<K> activeScope = candidateScope == null ? null : new LinkedHashSet<>(pool);
-        Set<K> forced = new LinkedHashSet<>();
-        List<K> deadForced = new ArrayList<>();
-        for (K key : effectiveAppoint) {
-            if (!weights.containsKey(key) || effectiveExclude.contains(key)) {
-                continue;
-            }
-            // 冷却中的必中条目先恢复到最大权重,再参与砍伐,避免死亡螺旋
-            if (weights.get(key) <= 0) {
-                deadForced.add(key);
-            } else {
-                forced.add(key);
-            }
-        }
-        // 一次性构造候选集:排除必中、冷却必中与必不中条目
-        List<K> candidates;
-        if (!forced.isEmpty() || !deadForced.isEmpty() || !effectiveExclude.isEmpty()) {
-            Set<K> excluded = new HashSet<>(effectiveExclude);
-            excluded.addAll(forced);
-            excluded.addAll(deadForced);
-            candidates = new ArrayList<>(pool);
-            candidates.removeIf(excluded::contains);
-        } else {
-            candidates = pool;
-        }
-        // 恢复冷却中的必中条目权重(最大权重只计算一次)
-        if (!deadForced.isEmpty()) {
-            double maxWeight = maxActiveWeight();
-            for (K key : deadForced) {
-                weights.put(key, maxWeight);
-            }
-        }
-        int remaining = k - forced.size();
-        if (remaining < 0) {
-            // 必中数量超过 k 时截断
-            List<K> truncated = new ArrayList<>(forced).subList(0, k);
-            applyUpdates(truncated, activeScope, k);
-            return new LinkedHashSet<>(truncated);
-        }
-        List<K> drawn = new ArrayList<>(forced);
-        drawn.addAll(deadForced);
-        if (remaining > 0) {
-            drawn.addAll(WeightedSampler.sampleWithoutReplacement(candidates, weights::get, remaining, random));
-        }
-        applyUpdates(drawn, activeScope, k);
-        return new LinkedHashSet<>(drawn);
+        return new LinkedHashSet<>(draw(request.build()).selected());
     }
 
-    /**
-     * 计算候选范围限定后的抽样池(过滤掉未登记条目)。
-     *
-     * @param candidateScope 候选范围(null 表示全池)
-     * @return 可参与抽样的条目键列表
-     */
-    private List<K> poolCandidates(Set<K> candidateScope) {
-        if (candidateScope == null) {
-            return new ArrayList<>(weights.keySet());
-        }
-        List<K> pool = new ArrayList<>(candidateScope);
-        pool.removeIf(key -> !weights.containsKey(key));
-        return pool;
+    @Override
+    public Set<K> drawExcluding(int count, Set<K> excludeIds) {
+        return draw(count, null, excludeIds);
     }
 
-    /**
-     * 执行一次抽样并更新权重状态,只指定必不中名单。
-     *
-     * @param k          需要抽取的数量
-     * @param excludeIds 本次必不中的条目键,可为 null
-     * @return 抽中的条目键集合
-     */
-    public Set<K> drawExcluding(int k, Set<K> excludeIds) {
-        return draw(k, null, excludeIds);
+    @Override
+    public Set<K> drawFrom(int count, Set<K> candidates, Set<K> excludeIds) {
+        DrawRequest.Builder<K> request = DrawRequest.of(Math.max(0, count));
+        if (candidates != null) {
+            request.candidates(candidates);
+        }
+        if (excludeIds != null) {
+            request.exclude(excludeIds);
+        }
+        return new LinkedHashSet<>(draw(request.build()).selected());
     }
 
-    /**
-     * 应用权重更新:抽中砍伐,未中长高。
-     *
-     * @param drawn       抽中的条目键
-     * @param activeScope 本轮参与成长的范围,null 表示全池
-     * @param drawCount   本轮计划抽取数量
-     */
-    private void applyUpdates(List<K> drawn, Set<K> activeScope, int drawCount) {
-        Set<K> drawnSet = new LinkedHashSet<>(drawn);
-        List<ForestStore.ForestEntry<K>> changed = new ArrayList<>(drawnSet.size());
-        ForestRules.DrawContext<K> context = new ForestRules.DrawContext<>(drawCount, maxActiveWeight(), weights.size());
-        for (Map.Entry<K, Double> entry : weights.entrySet()) {
-            K key = entry.getKey();
-            double oldWeight = entry.getValue();
-            boolean isDrawn = drawnSet.contains(key);
-            double newWeight;
-            if (!isDrawn && (oldWeight <= 0 || (activeScope != null && !activeScope.contains(key)))) {
-                continue;
-            } else if (rules instanceof ForestRules.ContextAware) {
-                @SuppressWarnings("unchecked")
-                ForestRules.ContextAware<K> aware = (ForestRules.ContextAware<K>) rules;
-                newWeight = aware.resolve(key, oldWeight, isDrawn, context);
-            } else {
-                newWeight = rules.resolve(key, oldWeight, isDrawn);
-            }
-            if (Double.compare(newWeight, oldWeight) != 0) {
-                entry.setValue(newWeight);
-                changed.add(new ForestStore.ForestEntry<>(key, newWeight));
+    @Override
+    public DrawResult<K> draw(DrawRequest<K> request) {
+        DrawEngine<K> current = prepare(request);
+        DrawResult<K> result = current.select(request, Collections.emptySet(), Collections.emptyMap(), null, version);
+        return apply(current, request, result);
+    }
+
+    private DrawEngine<K> prepare(DrawRequest<K> request) {
+        return request.registerCandidates ? engine.withCurrent(request.candidates) : engine;
+    }
+
+    @Override
+    public DrawResult<K> preview(DrawRequest<K> request) {
+        return prepare(request).select(request, Collections.emptySet(), Collections.emptyMap(), owner, version);
+    }
+
+    @Override
+    public DrawResult<K> commit(DrawResult<K> preview) {
+        if (preview.owner != owner) {
+            throw new IllegalArgumentException("Expected a preview from this forest");
+        }
+        checkVersion(preview.version);
+        return apply(prepare(preview.request), preview.request, preview);
+    }
+
+    private DrawResult<K> apply(DrawEngine<K> current, DrawRequest<K> request, DrawResult<K> result) {
+        Map<K, Double> balances = new LinkedHashMap<>();
+        current.accrue(request, Collections.emptySet(), result, balances);
+        return finish(current, request, result, balances);
+    }
+
+    DrawResult<K> finish(DrawEngine<K> current, DrawRequest<K> request, DrawResult<K> result,
+                         Map<K, Double> balances) {
+        if (request.count > 0) {
+            Optional<List<ForestEntry<K>>> updates = current.changes(request, result.selected(), balances);
+            List<ForestEntry<K>> changes = current.includeAdditions(updates.orElseGet(Collections::emptyList));
+            if (updates.isPresent() || !changes.isEmpty()) {
+                persist(changes, Collections.emptySet(), updates.isPresent() ? round + 1 : round);
             }
         }
-        if (!changed.isEmpty()) {
-            store.save(changed);
+        return result;
+    }
+
+    @Override
+    public DrawSession<K> session() {
+        return new DrawSession<>(this, version, engine, null);
+    }
+
+    @Override
+    public DrawSession<K> session(Iterable<K> currentIds) {
+        Set<K> current = DrawRequest.keys(currentIds);
+        return new DrawSession<>(this, version, engine.withCurrent(current), current);
+    }
+
+    void checkVersion(long expected) {
+        if (version != expected) {
+            throw new ConcurrentModificationException("The forest changed after this draw was started");
         }
     }
 
-    /**
-     * 计算当前池内最大正权重(不含冷却条目),池为空时返回 0。
-     *
-     * @return 最大正权重
-     */
-    private double maxActiveWeight() {
-        double max = 0;
-        for (double weight : weights.values()) {
-            if (weight > max) {
-                max = weight;
-            }
-        }
-        return max;
-    }
-
-    /**
-     * 获取当前全部权重状态的快照副本。
-     *
-     * @return 条目键到权重的只读快照
-     */
-    public Map<K, Double> weights() {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(weights));
-    }
-
-    /**
-     * 森林构建器。
-     *
-     * @param <K> 条目键类型
-     */
+    /** 配置抽取模式、全局约束、随机源和存储。 */
     public static final class Builder<K> {
-        private ForestStore<K> store = new InMemoryForestStore<>();
-        private ForestRules<K> rules = new ForestRules<K>() {
-        };
+        private ForestStore<K> store;
+        private ForestRules<K> rules = new ForestRules<K>() {};
+        private Mode mode = Mode.WEIGHTED;
+        private int cooldown;
         private Random random = new Random();
-        private Set<K> appoint;
-        private Set<K> exclude;
+        private Set<K> appoint = Collections.emptySet();
+        private Set<K> exclude = Collections.emptySet();
         private Map<K, Double> initialWeights;
 
-        /**
-         * 设置初始权重:以此构建森林的初始状态。
-         *
-         * <p>适用于"从持久化状态重建森林"或"基于快照做临时副本"的场景,
-         * 例如重抽时复制当前权重到一个独立森林,避免污染正式状态。
-         * 与 {@link ForestStore} 同时使用时,store 加载的条目覆盖初始权重。
-         *
-         * @param initialWeights 条目键到初始权重的映射,可为 null
-         * @return 构建器
-         */
+        /** 设置初始权重，已存在的存储记录优先。 */
         public Builder<K> initialWeights(Map<K, Double> initialWeights) {
             this.initialWeights = initialWeights;
             return this;
         }
 
-        /**
-         * 设置状态存储。
-         *
-         * @param store 森林状态存储
-         * @return 构建器
-         */
+        /** 设置状态存储。 */
         public Builder<K> store(ForestStore<K> store) {
-            this.store = store;
+            this.store = Objects.requireNonNull(store, "store");
             return this;
         }
 
-        /**
-         * 设置权重更新规则。
-         *
-         * @param rules 森林规则
-         * @return 构建器
-         */
+        /** 切换到自定义加权模式。 */
         public Builder<K> rules(ForestRules<K> rules) {
-            this.rules = rules;
+            this.rules = Objects.requireNonNull(rules, "rules");
+            return mode(Mode.WEIGHTED, 0);
+        }
+
+        /** 切换到每轮等概率模式。 */
+        public Builder<K> uniform() {
+            return mode(Mode.RANDOM, 0);
+        }
+
+        /** 切换到均衡轮转模式。 */
+        public Builder<K> balanced() {
+            return mode(Mode.BALANCED, 0);
+        }
+
+        /** 切换到按实际参与机会均衡的动态模式。 */
+        public Builder<K> opportunityBalanced() {
+            return mode(Mode.OPPORTUNITY_BALANCED, 0);
+        }
+
+        /** 切换到自适应加权模式。 */
+        public Builder<K> adaptive() {
+            this.rules = ForestRules.proportional(1, 0.5);
+            return mode(Mode.ADAPTIVE, 0);
+        }
+
+        /** 切换到固定参与轮数的冷却模式。 */
+        public Builder<K> cooldown(int rounds) {
+            if (rounds < 0) {
+                throw new IllegalArgumentException("cooldown rounds must not be negative");
+            }
+            return mode(Mode.COOLDOWN, rounds);
+        }
+
+        private Builder<K> mode(Mode mode, int rounds) {
+            this.mode = mode;
+            this.cooldown = rounds;
             return this;
         }
 
-        /**
-         * 设置随机源。
-         *
-         * @param random 随机源
-         * @return 构建器
-         */
+        /** 指定随机源。 */
         public Builder<K> random(Random random) {
-            this.random = random;
+            this.random = Objects.requireNonNull(random, "random");
             return this;
         }
 
-        /**
-         * 设置必中名单。
-         *
-         * @param appoint 必中条目键集合
-         * @return 构建器
-         */
+        /** 设置全局必中名单，按迭代顺序确定优先级。 */
         public Builder<K> appoint(Set<K> appoint) {
-            this.appoint = appoint;
+            this.appoint = appoint == null ? Collections.emptySet() : DrawRequest.keys(appoint);
             return this;
         }
 
-        /**
-         * 设置必不中名单。
-         *
-         * @param exclude 必不中条目键集合
-         * @return 构建器
-         */
+        /** 设置全局排除名单。 */
         public Builder<K> exclude(Set<K> exclude) {
-            this.exclude = exclude;
+            this.exclude = exclude == null ? Collections.emptySet() : DrawRequest.keys(exclude);
             return this;
         }
 
-        /**
-         * 构建森林。
-         *
-         * @return 森林实例
-         */
+        private Forest<K> buildWith(Iterable<K> keys) {
+            Forest<K> forest = build();
+            forest.registerAll(keys);
+            return forest;
+        }
+
+        /** 构造森林实例。 */
         public Forest<K> build() {
             return new Forest<>(this);
         }
