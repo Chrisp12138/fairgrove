@@ -6,7 +6,7 @@
 
     <groupId>io.github.chrisp12138</groupId>
     <artifactId>fairgrove</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
     <packaging>jar</packaging>
 
     <name>fairgrove</name>
@@ -23,7 +23,7 @@
     <developers>
         <developer>
             <id>chrisp12138</id>
-            <name>chenpan</name>
+            <name>Chrisp12138</name>
             <url>https://github.com/Chrisp12138</url>
         </developer>
     </developers>
@@ -67,6 +67,9 @@
     <profiles>
         <profile>
             <id>release</id>
+            <properties>
+                <fairgrove.skipUpload>false</fairgrove.skipUpload>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -102,6 +105,9 @@
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-gpg-plugin</artifactId>
                         <version>3.2.4</version>
+                        <configuration>
+                            <keyname>47E4C4DD58B723AA590854C79EA3B4BDD9979388</keyname>
+                        </configuration>
                         <executions>
                             <execution>
                                 <id>sign-artifacts</id>
@@ -115,12 +121,13 @@
                     <plugin>
                         <groupId>org.sonatype.central</groupId>
                         <artifactId>central-publishing-maven-plugin</artifactId>
-                        <version>0.6.0</version>
+                        <version>0.12.0</version>
                         <extensions>true</extensions>
                         <configuration>
-                            <publishingServerId>central</publishingServerId>
+                            <publishingServerId>fairgrove-central</publishingServerId>
+                            <skipUpload>${fairgrove.skipUpload}</skipUpload>
                             <autoPublish>true</autoPublish>
-                            <waitUntil>validated</waitUntil>
+                            <waitUntil>published</waitUntil>
                         </configuration>
                     </plugin>
                 </plugins>

@@ -1,16 +1,18 @@
 # FairGrove
 
+[![CI](https://github.com/Chrisp12138/fairgrove/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Chrisp12138/fairgrove/actions/workflows/ci.yml)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.chrisp12138/fairgrove)](https://central.sonatype.com/artifact/io.github.chrisp12138/fairgrove)
 [![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 A lightweight Java library for weighted sampling, fair rotation, and stateful random selection.
 
 FairGrove 用于从一组对象中抽取不重复的成员，并在多轮抽取之间保存状态。适合轮值排班、专家抽取、质量抽检和任务分配。支持 Java 11 及以上版本，无第三方运行时依赖。
 
-**当前分支为 `0.2.0-SNAPSHOT` 开发版。** 下文使用本分支 API。Maven Central 已发布的 `0.1.1` 不包含 `balanced`、`DrawRequest`、预抽提交和多阶段会话。已有用户请先阅读[迁移说明](#从-011-迁移)。
+本文示例适用于 `0.2.0`。从 `0.1.1` 升级时请先阅读[迁移说明](#从-011-迁移)。
 
 ## 目录
 
-- [快速开始](#快速开始) · [安装开发版](#安装开发版) · [如何选择算法](#如何选择算法)
+- [快速开始](#快速开始) · [Maven 安装](#maven-安装) · [如何选择算法](#如何选择算法)
 - [一轮抽取](#一轮抽取) · [动态名单与同步](#动态名单与同步) · [多阶段抽取](#多阶段抽取)
 - [预抽、重抽与确认](#预抽重抽与确认) · [快照和自定义规则](#快照和自定义规则) · [并发和持久化](#并发和持久化)
 - [算法对比](#算法对比) · [数学原理](#数学原理) · [可复现仿真实验](#可复现仿真实验)
@@ -44,13 +46,7 @@ public class DutyRoster {
 
 反复新建森林会丢失历史。需要跨请求共享时请查看[并发和持久化](#并发和持久化)。
 
-## 安装开发版
-
-在仓库根目录运行以下命令，将开发版安装到本机 Maven 仓库。
-
-```shell
-mvn clean install
-```
+## Maven 安装
 
 在使用方的 `pom.xml` 中加入依赖。
 
@@ -58,7 +54,7 @@ mvn clean install
 <dependency>
     <groupId>io.github.chrisp12138</groupId>
     <artifactId>fairgrove</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -683,7 +679,7 @@ mvn -B -Dtest=AlgorithmSimulationTest test
 
 原有 `draw`、`drawExcluding`、`drawFrom`、`rotating`、`ForestRules` 和 `weights` 调用方式仍可用。升级前请核对以下行为变化。
 
-| 原有用法 | 开发版行为 |
+| 原有用法 | 0.2.0 行为 |
 |---|---|
 | 全局必中加候选子集 | 范围外对象不入选，范围外和被排除对象的状态冻结 |
 | 必中包含非正权重对象 | 按名单顺序统一占用名额，结果不会超过计划数 |
