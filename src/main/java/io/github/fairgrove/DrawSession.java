@@ -5,9 +5,11 @@
  */
 package io.github.fairgrove;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,6 +25,8 @@ public final class DrawSession<K> implements AutoCloseable {
     private final Set<K> sampled = new LinkedHashSet<>();
     private final Set<K> candidates = new LinkedHashSet<>();
     private int requested;
+    private boolean started;
+    private List<OpportunityStage<K>> stages;
     private boolean fullPool;
     private boolean closed;
 
@@ -33,16 +37,29 @@ public final class DrawSession<K> implements AutoCloseable {
         this.current = current;
     }
 
+    /** 在第一个成功阶段前开启机会均衡诊断。 */
+    public DrawSession<K> diagnostics() {
+        synchronized (forest) {
+            checkOpen();
+            if (started) {
+                throw new IllegalStateException("Enable diagnostics before the first stage");
+            }
+            stages = new ArrayList<>();
+            return this;
+        }
+    }
+
     /** 指定尚未选中的条目，遇到未注册或被排除的条目时拒绝该阶段。 */
     public Set<K> select(Iterable<K> keys) {
         synchronized (forest) {
             checkOpen();
-            Set<K> additions = new LinkedHashSet<>(DrawRequest.keys(keys));
-            if (current != null && !current.containsAll(additions)) {
+            Set<K> scope = DrawRequest.keys(keys);
+            if (current != null && !current.containsAll(scope)) {
                 throw new IllegalArgumentException("Appointment outside the session scope");
             }
+            Set<K> additions = new LinkedHashSet<>(scope);
             additions.removeAll(selected);
-            return stage(DrawRequest.<K>of(additions.size()).candidates(additions).appoint(additions)
+            return stage(DrawRequest.<K>of(additions.size()).candidates(scope).appoint(additions)
                     .strict().build(), Math.addExact(requested, additions.size()));
         }
     }
@@ -75,8 +92,13 @@ public final class DrawSession<K> implements AutoCloseable {
     }
 
     private Set<K> stage(DrawRequest<K> request, int nextTarget) {
-        DrawResult<K> result = engine.select(request, selected, balances, null, version);
+        DrawResult<K> result = engine.select(request, selected, balances, null, version,
+                stages == null ? 0 : stages.size() + 1);
         engine.accrue(request, selected, result, balances);
+        started = true;
+        if (stages != null) {
+            stages.addAll(result.opportunityStages());
+        }
         if (request.count > 0 && !fullPool) {
             if (request.candidates == null) {
                 fullPool = true;
@@ -107,7 +129,7 @@ public final class DrawSession<K> implements AutoCloseable {
                 request.candidates(candidates);
             }
             DrawResult<K> result = new DrawResult<>(requested, appointed, sampled, Collections.emptyMap(),
-                    null, version, null);
+                    null, version, null, 0, stages == null ? Collections.emptyList() : stages);
             forest.finish(engine, request.build(), result, balances);
             closed = true;
             return result;

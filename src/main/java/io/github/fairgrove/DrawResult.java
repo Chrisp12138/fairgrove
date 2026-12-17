@@ -7,6 +7,7 @@ package io.github.fairgrove;
 
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,12 +24,15 @@ public final class DrawResult<K> {
     private final Set<K> sampled;
     private final Set<K> selected;
     private final Map<K, Reason> reasons;
+    private final List<OpportunityStage<K>> stages;
+    final double fairShare;
     final Object owner;
     final long version;
     final DrawRequest<K> request;
 
     DrawResult(int requested, Set<K> appointed, Set<K> sampled, Map<K, Reason> reasons,
-               Object owner, long version, DrawRequest<K> request) {
+               Object owner, long version, DrawRequest<K> request, double fairShare,
+               List<OpportunityStage<K>> stages) {
         this.requested = requested;
         this.appointed = DrawRequest.keys(appointed);
         this.sampled = DrawRequest.keys(sampled);
@@ -39,6 +43,8 @@ public final class DrawResult<K> {
         this.owner = owner;
         this.version = version;
         this.request = request;
+        this.fairShare = fairShare;
+        this.stages = List.copyOf(stages);
     }
 
     /** 计划抽取数量。 */
@@ -79,5 +85,10 @@ public final class DrawResult<K> {
     /** 逐项原因，未启用诊断时为空。 */
     public Map<K, Reason> reasons() {
         return reasons;
+    }
+
+    /** 按执行顺序返回机会均衡阶段，其他模式或未启用诊断时为空。 */
+    public List<OpportunityStage<K>> opportunityStages() {
+        return stages;
     }
 }

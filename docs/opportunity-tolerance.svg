@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="324" viewBox="0 0 800 324" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">机会均衡的临界区抽样</title>
+  <desc id="desc">七人选三人，第三高差额为 0.60，容差为 0.05。A 和 B 优先入选。C、D、E 在闭区间内等概率竞争一个名额。F 和 G 本阶段不入选。</desc>
+  <style>
+    svg { color: #21313c; --accent: #0963ae; --guide: #647987; --paper: #fff }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #dce7ee; --accent: #79c2ff; --guide: #9fb5c2; --paper: #0d1117 }
+    }
+    text { fill: currentColor; text-anchor: middle; font: 17px "Segoe UI", "Microsoft YaHei", sans-serif }
+    .value { font: 18px Consolas, monospace }
+    .accent { fill: var(--accent); font-weight: 600 }
+    .guide { stroke: var(--guide); stroke-dasharray: 6 4; fill: none }
+    .brace { fill: none; stroke: currentColor; stroke-width: 1.5 }
+  </style>
+  <rect width="800" height="324" fill="var(--paper)"/>
+  <text x="99" y="28">公平差额 D ↓</text>
+  <text x="398" y="28">7 人选 3 人　θ = 0.60　ε = 0.05</text>
+  <text x="701" y="28">条件入选概率</text>
+  <path d="M16 41H784" stroke="currentColor"/>
+  <path class="guide" d="M16 111H581 M16 235H581"/>
+  <text class="value" x="684" y="117">θ + ε = 0.65</text>
+  <text class="value" x="684" y="241">θ − ε = 0.55</text>
+  <g class="value">
+    <text class="value" x="99" y="69">A　0.85</text>
+    <text class="value" x="99" y="94">B　0.72</text>
+    <text class="value accent" x="99" y="150">C　0.60</text>
+    <text class="value" x="99" y="179">D　0.58</text>
+    <text class="value" x="99" y="208">E　0.56</text>
+    <text class="value" x="99" y="268">F　0.32</text>
+    <text class="value" x="99" y="293">G　0.15</text>
+  </g>
+  <path class="brace" d="M173 63H190V88H173 M190 76H224 M173 262H190V287H173 M190 275H224"/>
+  <path d="M173 144H190V202H173 M173 173H224" fill="none" stroke="var(--accent)" stroke-width="1.8"/>
+  <text x="398" y="82">优先入选 2 人</text>
+  <text class="value" x="701" y="82">100%</text>
+  <rect x="226" y="135" width="344" height="76" fill="none" stroke="var(--accent)" stroke-width="1.8"/>
+  <text class="accent" x="398" y="165">临界区 [0.55, 0.65]</text>
+  <text x="398" y="193">3 人等概率抽取 1 人</text>
+  <text class="value accent" x="701" y="179">1 / 3</text>
+  <text x="398" y="281">本阶段不入选</text>
+  <text class="value" x="701" y="281">0%</text>
+</svg>

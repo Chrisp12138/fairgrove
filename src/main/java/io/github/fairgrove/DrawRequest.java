@@ -101,7 +101,7 @@ public final class DrawRequest<K> {
             return this;
         }
 
-        /** 记录每个已登记对象的抽取或跳过原因。 */
+        /** 记录每个已登记对象的处理原因，并在机会均衡模式下提供阶段诊断。 */
         public Builder<K> diagnostics() {
             diagnostics = true;
             return this;

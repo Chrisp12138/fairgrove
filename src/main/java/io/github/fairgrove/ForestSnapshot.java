@@ -20,17 +20,20 @@ public final class ForestSnapshot<K> {
     final Forest.Mode mode;
     final ForestRules<K> rules;
     final int cooldown;
+    private final double tolerance;
     final Set<K> appoint;
     final Set<K> exclude;
 
     ForestSnapshot(Map<K, ForestEntry<K>> entries, long version, long round,
-                   Forest.Mode mode, ForestRules<K> rules, int cooldown, Set<K> appoint, Set<K> exclude) {
+                   Forest.Mode mode, ForestRules<K> rules, int cooldown, double tolerance,
+                   Set<K> appoint, Set<K> exclude) {
         this.entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
         this.version = version;
         this.round = round;
         this.mode = mode;
         this.rules = rules;
         this.cooldown = cooldown;
+        this.tolerance = tolerance;
         this.appoint = appoint;
         this.exclude = exclude;
     }
@@ -58,6 +61,11 @@ public final class ForestSnapshot<K> {
     /** 显式冷却模式的禁抽轮数。 */
     public int cooldownRounds() {
         return cooldown;
+    }
+
+    /** 机会均衡模式的公平份额容差，其他模式返回零。 */
+    public double opportunityTolerance() {
+        return tolerance;
     }
 
     /** 全局必中名单。 */

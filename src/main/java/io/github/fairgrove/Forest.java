@@ -37,7 +37,7 @@ public class Forest<K> implements ForestApi<K> {
     private Forest(Builder<K> builder) {
         store = builder.store;
         engine = new DrawEngine<>(entries, builder.mode, builder.rules, builder.cooldown,
-                builder.appoint, builder.exclude, builder.random);
+                builder.tolerance, builder.appoint, builder.exclude, builder.random);
         if (store instanceof ForestStore.Versioned) {
             ForestStore.State<K> loaded = ((ForestStore.Versioned<K>) store).loadState();
             version = loaded.version();
@@ -90,7 +90,12 @@ public class Forest<K> implements ForestApi<K> {
 
     /** 从实际参与的阶段累计公平份额，优先抽取份额差额最大的成员。 */
     public static <K> Forest<K> opportunityBalanced(Iterable<K> keys) {
-        return Forest.<K>builder().opportunityBalanced().buildWith(keys);
+        return opportunityBalanced(keys, 0);
+    }
+
+    /** 在临界差额上下指定的份额容差内等概率竞争。 */
+    public static <K> Forest<K> opportunityBalanced(Iterable<K> keys, double tolerance) {
+        return Forest.<K>builder().opportunityBalanced(tolerance).buildWith(keys);
     }
 
     /** 未抽中时权重增加 1，抽中时权重减半。 */
@@ -114,6 +119,7 @@ public class Forest<K> implements ForestApi<K> {
         builder.mode = snapshot.mode;
         builder.rules = Objects.requireNonNull(rules, "rules");
         builder.cooldown = snapshot.cooldown;
+        builder.tolerance = snapshot.opportunityTolerance();
         Forest<K> forest = builder.build();
         forest.entries.putAll(snapshot.entries());
         forest.version = snapshot.version();
@@ -124,7 +130,7 @@ public class Forest<K> implements ForestApi<K> {
     @Override
     public ForestSnapshot<K> snapshot() {
         return new ForestSnapshot<>(entries, version, round, engine.mode, engine.rules,
-                engine.cooldown, engine.appoint, engine.exclude);
+                engine.cooldown, engine.tolerance, engine.appoint, engine.exclude);
     }
 
     @Override
@@ -264,15 +270,13 @@ public class Forest<K> implements ForestApi<K> {
     }
 
     private DrawResult<K> apply(DrawEngine<K> current, DrawRequest<K> request, DrawResult<K> result) {
-        Map<K, Double> balances = new LinkedHashMap<>();
-        current.accrue(request, Collections.emptySet(), result, balances);
-        return finish(current, request, result, balances);
+        return finish(current, request, result, Collections.emptyMap());
     }
 
     DrawResult<K> finish(DrawEngine<K> current, DrawRequest<K> request, DrawResult<K> result,
                          Map<K, Double> balances) {
         if (request.count > 0) {
-            Optional<List<ForestEntry<K>>> updates = current.changes(request, result.selected(), balances);
+            Optional<List<ForestEntry<K>>> updates = current.changes(request, result, balances);
             List<ForestEntry<K>> changes = current.includeAdditions(updates.orElseGet(Collections::emptyList));
             if (updates.isPresent() || !changes.isEmpty()) {
                 persist(changes, Collections.emptySet(), updates.isPresent() ? round + 1 : round);
@@ -304,6 +308,7 @@ public class Forest<K> implements ForestApi<K> {
         private ForestRules<K> rules = new ForestRules<K>() {};
         private Mode mode = Mode.WEIGHTED;
         private int cooldown;
+        private double tolerance;
         private Random random = new Random();
         private Set<K> appoint = Collections.emptySet();
         private Set<K> exclude = Collections.emptySet();
@@ -339,7 +344,17 @@ public class Forest<K> implements ForestApi<K> {
 
         /** 切换到按实际参与机会均衡的动态模式。 */
         public Builder<K> opportunityBalanced() {
-            return mode(Mode.OPPORTUNITY_BALANCED, 0);
+            return opportunityBalanced(0);
+        }
+
+        /** 设置机会差额容差，须为有限非负数。零容差仅在同分时随机。 */
+        public Builder<K> opportunityBalanced(double tolerance) {
+            if (!Double.isFinite(tolerance) || tolerance < 0) {
+                throw new IllegalArgumentException("Opportunity tolerance must be finite and non-negative");
+            }
+            mode(Mode.OPPORTUNITY_BALANCED, 0);
+            this.tolerance = tolerance;
+            return this;
         }
 
         /** 切换到自适应加权模式。 */
@@ -359,6 +374,7 @@ public class Forest<K> implements ForestApi<K> {
         private Builder<K> mode(Mode mode, int rounds) {
             this.mode = mode;
             this.cooldown = rounds;
+            this.tolerance = 0;
             return this;
         }
 

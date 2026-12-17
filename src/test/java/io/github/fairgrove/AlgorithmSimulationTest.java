@@ -17,13 +17,13 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AlgorithmSimulationTest {
-    private static final int SEEDS = 30;
+    static final int SEEDS = 30;
     private static final int WINDOW = 10;
     private static final List<Integer> WEIGHTS = List.of(1, 3, 6);
 
-    private enum Scenario {
+    enum Scenario {
         FIXED(100, 1000), JOIN(4, 40), RETURN(20, 160), CHURN(100, 500),
-        VARIABLE(100, 500), WEIGHTED(3, 10000), STAGES(20, 200), SHORTAGE(10, 300);
+        VARIABLE(100, 500), WEIGHTED(3, 10000), STAGES(20, 200), SHORTAGE(10, 300), CLOSE(100, 500);
 
         final int size;
         final int rounds;
@@ -31,6 +31,31 @@ class AlgorithmSimulationTest {
         Scenario(int size, int rounds) {
             this.size = size;
             this.rounds = rounds;
+        }
+
+        List<Integer> pool(List<Integer> members, int round, Random schedule) {
+            switch (this) {
+                case JOIN:
+                    return round <= 30 ? members.subList(0, 3) : members;
+                case RETURN:
+                    return round > 40 && round <= 140 ? members.subList(5, 20) : members;
+                case CHURN:
+                    List<Integer> shuffled = new ArrayList<>(members);
+                    Collections.shuffle(shuffled, schedule);
+                    return shuffled.subList(0, 30 + schedule.nextInt(51));
+                default:
+                    return members;
+            }
+        }
+
+        int count(Random schedule) {
+            switch (this) {
+                case JOIN: return 1;
+                case RETURN: return 2;
+                case VARIABLE: return 1 + schedule.nextInt(10);
+                case SHORTAGE: return 4;
+                default: return 10;
+            }
         }
     }
 
@@ -90,6 +115,8 @@ class AlgorithmSimulationTest {
 
     private List<Algorithm> algorithms(Scenario scenario) {
         switch (scenario) {
+            case CLOSE:
+                return List.of();
             case FIXED:
                 return List.of(Algorithm.Random, Algorithm.Adaptive, Algorithm.Balanced,
                         Algorithm.Opportunity, Algorithm.Cooldown, Algorithm.Rotating, Algorithm.Context);
@@ -122,34 +149,12 @@ class AlgorithmSimulationTest {
         forest.registerAll(scenario == Scenario.JOIN ? members.subList(0, 3) : members);
         Random schedule = new Random(10000L + seed);
         for (int round = 1; round <= scenario.rounds; round++) {
-            List<Integer> pool = members;
-            int count = 10;
-            switch (scenario) {
-                case JOIN:
-                    pool = round <= 30 ? members.subList(0, 3) : members;
-                    count = 1;
-                    break;
-                case RETURN:
-                    pool = round > 40 && round <= 140 ? members.subList(5, 20) : members;
-                    count = 2;
-                    break;
-                case CHURN:
-                    List<Integer> shuffled = new ArrayList<>(members);
-                    Collections.shuffle(shuffled, schedule);
-                    pool = shuffled.subList(0, 30 + schedule.nextInt(51));
-                    break;
-                case VARIABLE:
-                    count = 1 + schedule.nextInt(10);
-                    break;
-                case STAGES:
-                    stagedDraw(forest, members, metrics, round);
-                    continue;
-                case SHORTAGE:
-                    count = 4;
-                    break;
-                default:
-                    break;
+            if (scenario == Scenario.STAGES) {
+                stagedDraw(forest, members, metrics, round, false);
+                continue;
             }
+            List<Integer> pool = scenario.pool(members, round, schedule);
+            int count = scenario.count(schedule);
             Set<Integer> picks = forest.drawFromCurrent(count, pool);
             assertTrue(picks.size() <= count);
             if (algorithm == Algorithm.Opportunity || algorithm == Algorithm.Balanced) {
@@ -186,8 +191,12 @@ class AlgorithmSimulationTest {
         return metrics;
     }
 
-    private void stagedDraw(Forest<Integer> forest, List<Integer> members, Metrics metrics, int round) {
+    static DrawResult<Integer> stagedDraw(Forest<Integer> forest, List<Integer> members, Metrics metrics,
+                                          int round, boolean diagnostics) {
         try (DrawSession<Integer> session = forest.session(members)) {
+            if (diagnostics) {
+                session.diagnostics();
+            }
             session.select(List.of(0));
             for (int start : List.of(0, 5)) {
                 List<Integer> group = new ArrayList<>(members.subList(start, start + 10));
@@ -201,6 +210,7 @@ class AlgorithmSimulationTest {
             assertEquals(Set.of(0), result.appointed());
             assertEquals(6, result.selectedCount());
             metrics.record(round, members, 6, result.selected());
+            return result;
         }
     }
 
@@ -229,7 +239,7 @@ class AlgorithmSimulationTest {
         return runs.stream().mapToDouble(metric).average().orElseThrow();
     }
 
-    private static final class Metrics {
+    static final class Metrics {
         final int[] counts;
         final int[] streak;
         final int[] randomCounts;

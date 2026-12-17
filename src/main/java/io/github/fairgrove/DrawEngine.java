@@ -27,21 +27,23 @@ final class DrawEngine<K> {
     final Mode mode;
     final ForestRules<K> rules;
     final int cooldown;
+    final double tolerance;
     final Set<K> appoint;
     final Set<K> exclude;
 
     DrawEngine(Map<K, ForestEntry<K>> entries, Mode mode, ForestRules<K> rules, int cooldown,
-               Set<K> appoint, Set<K> exclude, Random random) {
-        this(entries, mode, rules, cooldown, appoint, exclude, random, Collections.emptyMap());
+               double tolerance, Set<K> appoint, Set<K> exclude, Random random) {
+        this(entries, mode, rules, cooldown, tolerance, appoint, exclude, random, Collections.emptyMap());
     }
 
     private DrawEngine(Map<K, ForestEntry<K>> entries, Mode mode, ForestRules<K> rules, int cooldown,
-                       Set<K> appoint, Set<K> exclude, Random random, Map<K, ForestEntry<K>> additions) {
+                       double tolerance, Set<K> appoint, Set<K> exclude, Random random, Map<K, ForestEntry<K>> additions) {
         this.entries = entries;
         this.additions = additions;
         this.mode = mode;
         this.rules = rules;
         this.cooldown = cooldown;
+        this.tolerance = tolerance;
         this.appoint = appoint;
         this.exclude = exclude;
         this.random = random;
@@ -55,7 +57,7 @@ final class DrawEngine<K> {
             }
         }
         return pending.isEmpty() ? this
-                : new DrawEngine<>(entries, mode, rules, cooldown, appoint, exclude, random, pending);
+                : new DrawEngine<>(entries, mode, rules, cooldown, tolerance, appoint, exclude, random, pending);
     }
 
     private ForestEntry<K> entry(K key) {
@@ -65,6 +67,11 @@ final class DrawEngine<K> {
 
     DrawResult<K> select(DrawRequest<K> request, Set<K> previous, Map<K, Double> balances,
                          Object owner, long version) {
+        return select(request, previous, balances, owner, version, request.diagnostics ? 1 : 0);
+    }
+
+    DrawResult<K> select(DrawRequest<K> request, Set<K> previous, Map<K, Double> balances,
+                         Object owner, long version, int stageIndex) {
         if (request.strict) {
             validate(request);
         }
@@ -72,9 +79,18 @@ final class DrawEngine<K> {
         addAppointments(appoint, request, previous, required);
         addAppointments(request.appoint, request, previous, required);
         int remaining = request.count - required.size();
-        List<K> picks = WeightedSampler.sample(scope(request),
-                key -> randomWeight(key, request, previous, required),
-                key -> rank(key, balances), remaining, random);
+        OpportunitySampler<K> opportunity = null;
+        List<K> picks;
+        if (mode == Mode.OPPORTUNITY_BALANCED) {
+            opportunity = new OpportunitySampler<>(scope(request),
+                    key -> randomWeight(key, request, previous, required) > 0,
+                    key -> balance(key, balances), tolerance);
+            picks = opportunity.sample(remaining, random, stageIndex > 0);
+        } else {
+            picks = WeightedSampler.sample(scope(request),
+                    key -> randomWeight(key, request, previous, required),
+                    key -> mode == Mode.BALANCED ? entry(key).getSelectionCount() : 0, remaining, random);
+        }
         if (request.strict && picks.size() < remaining) {
             throw new IllegalArgumentException("Insufficient eligible entries for " + request.count);
         }
@@ -89,8 +105,11 @@ final class DrawEngine<K> {
                 reasons.put(key, reason(key, request, required, sampled));
             }
         }
+        List<OpportunityStage<K>> stages = opportunity != null && stageIndex > 0
+                ? List.of(opportunity.diagnose(stageIndex, key -> entry(key) != null, required, sampled))
+                : Collections.emptyList();
         return new DrawResult<>(request.count, required, sampled, reasons, owner, version,
-                owner == null ? null : request);
+                owner == null ? null : request, opportunity == null ? 0 : opportunity.share(picks.size()), stages);
     }
 
     private double randomWeight(K key, DrawRequest<K> request, Set<K> previous, Set<K> required) {
@@ -105,35 +124,27 @@ final class DrawEngine<K> {
         return weighted() || weight <= 0 ? weight : 1;
     }
 
-    private long rank(K key, Map<K, Double> balances) {
-        if (mode == Mode.BALANCED) {
-            return entry(key).getSelectionCount();
-        }
-        if (mode == Mode.OPPORTUNITY_BALANCED) {
-            double balance = balances.getOrDefault(key, entry(key).getOpportunityBalance());
-            return Math.round(-balance * 1_000_000_000.0);
-        }
-        return 0;
+    private double balance(K key, Map<K, Double> balances) {
+        Double pending = balances.get(key);
+        return pending == null ? entry(key).getOpportunityBalance() : pending;
     }
 
     void accrue(DrawRequest<K> request, Set<K> previous, DrawResult<K> result, Map<K, Double> balances) {
-        if (mode != Mode.OPPORTUNITY_BALANCED || result.sampled().isEmpty()) {
+        if (result.fairShare == 0 || result.fairShare == 1) {
             return;
         }
-        int eligible = 0;
-        for (K key : scope(request)) {
-            if (randomWeight(key, request, previous, result.appointed()) > 0) {
-                eligible++;
-            }
-        }
-        if (eligible == result.sampled().size()) {
+        if (!result.opportunityStages().isEmpty()) {
+            result.opportunityStages().get(0).details().forEach((key, detail) -> {
+                if (detail.fairShare() > 0) {
+                    balances.put(key, detail.balanceAfter());
+                }
+            });
             return;
         }
-        double share = (double) result.sampled().size() / eligible;
         for (K key : scope(request)) {
             if (randomWeight(key, request, previous, result.appointed()) > 0) {
-                double old = balances.getOrDefault(key, entry(key).getOpportunityBalance());
-                balances.put(key, old + (result.sampled().contains(key) ? share - 1 : share));
+                balances.put(key, OpportunitySampler.settle(balance(key, balances),
+                        result.fairShare, result.sampled().contains(key)));
             }
         }
     }
@@ -237,7 +248,8 @@ final class DrawEngine<K> {
         return new ArrayList<>(merged.values());
     }
 
-    Optional<List<ForestEntry<K>>> changes(DrawRequest<K> request, Set<K> selected, Map<K, Double> balances) {
+    Optional<List<ForestEntry<K>>> changes(DrawRequest<K> request, DrawResult<K> result, Map<K, Double> balances) {
+        Set<K> selected = result.selected();
         ForestRules.DrawContext<K> context = context(request, selected);
         List<ForestEntry<K>> changes = new ArrayList<>();
         boolean participating = false;
@@ -255,8 +267,14 @@ final class DrawEngine<K> {
             double weight = entry.getWeight();
             long count = entry.getSelectionCount();
             int remaining = entry.getRemainingCooldown();
-            double balance = balances.getOrDefault(key, entry.getOpportunityBalance());
-            if (mode == Mode.BALANCED && hit) {
+            double balance = entry.getOpportunityBalance();
+            if (mode == Mode.OPPORTUNITY_BALANCED) {
+                if (!balances.isEmpty()) {
+                    balance = balance(key, balances);
+                } else if (weight > 0 && !result.appointed().contains(key)) {
+                    balance = OpportunitySampler.settle(balance, result.fairShare, hit);
+                }
+            } else if (mode == Mode.BALANCED && hit) {
                 count = Math.incrementExact(count);
             } else if (mode == Mode.COOLDOWN) {
                 remaining = hit ? cooldown : Math.max(0, remaining - 1);
