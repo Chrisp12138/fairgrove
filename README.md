@@ -1,5 +1,7 @@
 # FairGrove
 
+[![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 A lightweight Java library for weighted sampling, fair rotation, and stateful random selection.
 
 FairGrove 用于从一组对象中抽取不重复的成员，并在多轮抽取之间保存状态。适合轮值排班、专家抽取、质量抽检和任务分配。支持 Java 11 及以上版本，无第三方运行时依赖。
@@ -703,4 +705,4 @@ mvn clean verify
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE)（SPDX 标识符 `Apache-2.0`）
